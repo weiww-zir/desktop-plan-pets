@@ -1,11 +1,11 @@
 ﻿param([switch]$OpenPlanner)
 $ErrorActionPreference = 'Stop'
 $staged = Get-Item -LiteralPath (Join-Path $PSScriptRoot '小黑手帐-更新.exe')
-$target = Get-Item -LiteralPath (Join-Path $PSScriptRoot '..\outputs\小黑手帐.exe')
+$target = Get-Item -LiteralPath (Join-Path $PSScriptRoot '..\outputs\desktop-plan-pets.exe')
 if ($staged.VersionInfo.ProductName -ne '小黑手帐' -or $staged.VersionInfo.FileVersion -ne '1.22.3.0') {
     throw '未找到已验证的新版桌宠。'
 }
-$instances = @(Get-Process -Name '小黑手帐' -ErrorAction SilentlyContinue)
+$instances = @(Get-Process -Name $target.BaseName,'小黑手帐' -ErrorAction SilentlyContinue)
 if (@($instances | Where-Object { $_.Path -ne $target.FullName }).Count -gt 0) {
     throw '另一个目录里也有小黑在运行，请在它的右键菜单中退出后再更新。'
 }

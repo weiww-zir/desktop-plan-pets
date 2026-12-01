@@ -6,7 +6,7 @@
 
 ## 运行
 
-下载 [小黑手帐.exe](outputs/小黑手帐.exe?raw=1)，在 Windows 上双击运行。当前版本为 **1.22.3**。
+下载 [desktop-plan-pets.exe](outputs/desktop-plan-pets.exe?raw=1)，在 Windows 上双击运行。当前版本为 **1.22.3**。
 
 任务、周计划和窗口设置保存在当前 Windows 用户的 `%LOCALAPPDATA%\XiaoheiPlanner\planner.xml`。移动程序或更新版本后，仍会读到原来的手帐。
 
@@ -37,7 +37,7 @@
 .\src\Build.ps1
 ```
 
-编译结果位于 `outputs\小黑手帐.exe`。若桌宠正在运行，可用 `-Destination` 指定其他文件名。应用源码、图标和构建脚本在 `src`，回归检查在 `tests`，图标和动画预览的生成程序在 `tools`。
+编译结果位于 `outputs\desktop-plan-pets.exe`。若桌宠正在运行，可用 `-Destination` 指定其他文件名。应用源码、图标和构建脚本在 `src`，回归检查在 `tests`，图标和动画预览的生成程序在 `tools`。
 
 例如，下面的命令会编译并运行任务顺延检查，使用 `work` 下的临时数据。
 

@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Destination = (Join-Path $PSScriptRoot '..\outputs\小黑手帐.exe'),
+    [string]$Destination = (Join-Path $PSScriptRoot '..\outputs\desktop-plan-pets.exe'),
     [string]$Main = 'Xiaohei.PetApp',
     [string[]]$ExtraSource,
     [switch]$Console

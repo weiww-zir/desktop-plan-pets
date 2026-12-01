@@ -1,6 +1,6 @@
 /work/
 *.pdb
 *.exe
-!/outputs/小黑手帐.exe
+!/outputs/desktop-plan-pets.exe
 planner.xml
 planner.xml.*
