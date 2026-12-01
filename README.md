@@ -6,7 +6,7 @@
 
 ## 运行
 
-下载 [小黑手帐.exe](outputs/小黑手帐.exe?raw=1)，在 Windows 上双击运行。当前版本为 **1.22.2**。
+下载 [小黑手帐.exe](outputs/小黑手帐.exe?raw=1)，在 Windows 上双击运行。当前版本为 **1.22.3**。
 
 任务、周计划和窗口设置保存在当前 Windows 用户的 `%LOCALAPPDATA%\XiaoheiPlanner\planner.xml`。移动程序或更新版本后，仍会读到原来的手帐。
 

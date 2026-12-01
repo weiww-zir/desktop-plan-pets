@@ -47,7 +47,7 @@ namespace Xiaohei
             planner.UpdateLayout();
         }
 
-        private static TextBox Begin(Planner planner, string parent, string focusedMenuPreview = null)
+        private static TextBox Begin(Planner planner, string parent, bool checkMenu = false, string focusedMenuPreview = null)
         {
             var trigger = Named<Button>(planner, "子任务操作：" + parent);
             trigger.BringIntoView();
@@ -56,28 +56,41 @@ namespace Xiaohei
             Require(trigger.ContextMenu.IsOpen, "Step menu did not open for " + parent);
             var command = trigger.ContextMenu.Items.OfType<MenuItem>().Single();
             Require((string)command.Header == "添加子任务", "Unexpected subtask menu command");
-            if (focusedMenuPreview != null)
+            if (checkMenu)
             {
                 var menu = trigger.ContextMenu;
                 menu.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(delegate {}));
-                Require(command.Focus() && command.IsKeyboardFocused, "Could not focus the add-subtask command");
+                if (focusedMenuPreview != null)
+                    Require(command.Focus() && command.IsKeyboardFocused, "Could not focus the add-subtask command");
                 menu.UpdateLayout();
-                var surface = (Border)menu.Template.FindName("MenuSurface", menu);
                 var row = (Border)command.Template.FindName("Row", command);
-                var outlined = Find<Border>(menu).Where(b => b.BorderThickness != new Thickness(0) &&
-                    b.BorderBrush != null && b.BorderBrush.Opacity > 0).ToList();
-                Require(outlined.Count == 1 && outlined[0] == surface && command.FocusVisualStyle == null,
-                    "Only the menu surface should have a visible outline, including during keyboard focus");
-                var fill = row.Background as SolidColorBrush;
-                Require(fill != null && fill.Color.G < ((SolidColorBrush)surface.Background).Color.G,
-                    "Keyboard focus should darken the menu item background");
+                Require(command.FocusVisualStyle == null && !Find<Border>(menu).Any(b =>
+                    b.BorderThickness != new Thickness(0) && b.BorderBrush != null && b.BorderBrush.Opacity > 0),
+                    "A single-action menu should have no outline, including during keyboard focus");
+                var origin = row.TranslatePoint(new Point(), menu);
+                Require(Math.Abs(origin.X) < 1 && Math.Abs(origin.Y) < 1 &&
+                    Math.Abs(menu.ActualWidth - row.ActualWidth) < 1 && Math.Abs(menu.ActualHeight - row.ActualHeight) < 1,
+                    "The rounded action row should fill the popup without an outer margin");
+                var idle = new MenuItem { Template = command.Template, Header = command.Header };
+                idle.ApplyTemplate();
+                var idleRow = (Border)idle.Template.FindName("Row", idle);
+                var idleFill = idleRow.Background as SolidColorBrush;
+                Require(row.CornerRadius.TopLeft > 0 && idleFill != null && idleFill.Color.A == 255,
+                    "The idle action row should have an opaque rounded background");
                 var header = Find<ContentPresenter>(row).Single();
                 var text = new FormattedText((string)command.Header, command.Language.GetSpecificCulture(),
                     command.FlowDirection, new Typeface(command.FontFamily, command.FontStyle, command.FontWeight,
                     command.FontStretch), command.FontSize, command.Foreground, VisualTreeHelper.GetDpi(command).PixelsPerDip);
                 Require(header.ActualWidth >= text.Width - 1 && header.ActualHeight >= text.Height - 1,
                     "The full add-subtask label must fit inside the menu");
-                SavePreview(menu, focusedMenuPreview);
+                Require(Math.Abs(row.ActualWidth - text.Width - row.Padding.Left - row.Padding.Right) < 2,
+                    "A single-action menu should have only its label and horizontal padding");
+                if (focusedMenuPreview != null)
+                {
+                    var fill = row.Background as SolidColorBrush;
+                    Require(fill != null && fill.Color.G < idleFill.Color.G, "Keyboard focus should darken the action row");
+                    SavePreview(menu, focusedMenuPreview);
+                }
             }
             command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             planner.UpdateLayout();
@@ -167,7 +180,7 @@ namespace Xiaohei
                 var planner = new Planner(store) { Width = 300, Height = 600, ShowInTaskbar = false };
                 planner.Show(); planner.UpdateLayout();
 
-                var draft = Begin(planner, "回归测试", args.Length > 1 ? args[1] : null);
+                var draft = Begin(planner, "回归测试", true, args.Length > 1 ? args[1] : null);
                 var first = Named<CheckBox>(planner, "完成子任务：回归测试");
                 var sibling = Named<CheckBox>(planner, "完成子任务：验收");
                 Require(Bounds(first, planner).Bottom <= Bounds(draft, planner).Top + 1 &&

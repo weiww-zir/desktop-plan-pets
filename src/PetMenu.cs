@@ -31,6 +31,22 @@ namespace Xiaohei
             <ItemsPresenter KeyboardNavigation.DirectionalNavigation='Cycle'/>
         </Border>
     </ControlTemplate>
+    <ControlTemplate x:Key='SingleActionMenuSkin' TargetType='ContextMenu'>
+        <ItemsPresenter KeyboardNavigation.DirectionalNavigation='Cycle'/>
+    </ControlTemplate>
+    <ControlTemplate x:Key='SingleActionSkin' TargetType='MenuItem'>
+        <Border x:Name='Row' CornerRadius='9' Padding='11,1' MinHeight='33' Background='{StaticResource PopupFill}'>
+            <ContentPresenter ContentSource='Header' RecognizesAccessKey='True' VerticalAlignment='Center'/>
+        </Border>
+        <ControlTemplate.Triggers>
+            <Trigger Property='IsHighlighted' Value='True'>
+                <Setter TargetName='Row' Property='Background' Value='{StaticResource MenuItemFillActive}'/>
+            </Trigger>
+            <Trigger Property='IsKeyboardFocused' Value='True'>
+                <Setter TargetName='Row' Property='Background' Value='{StaticResource MenuItemFillActive}'/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
     <ControlTemplate x:Key='ItemSkin' TargetType='MenuItem'>
         <Grid Background='Transparent'>
             <Border x:Name='Row' CornerRadius='9' Padding='11,1,9,1' MinHeight='33'>
@@ -114,12 +130,20 @@ namespace Xiaohei
             }));
         }
 
-        internal static void ApplySurface(ContextMenu menu, Window pet)
+        internal static void ApplySurface(ContextMenu menu, Window pet, MenuItem singleAction = null)
         {
             menu.FontFamily = new FontFamily("Microsoft YaHei UI");
             menu.FontSize = 13;
             menu.Foreground = PopupInk;
             menu.Background = Brushes.Transparent;
+            if (singleAction != null)
+            {
+                menu.HasDropShadow = false;
+                menu.Template = (ControlTemplate)Skin["SingleActionMenuSkin"];
+                singleAction.FocusVisualStyle = null;
+                singleAction.Template = (ControlTemplate)Skin["SingleActionSkin"];
+                return;
+            }
             menu.Template = (ControlTemplate)Skin["MenuSkin"];
             StyleItems(menu, menu, pet);
         }

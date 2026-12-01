@@ -762,7 +762,7 @@ namespace Xiaohei
                 menu.Items.Add(item);
                 return item;
             };
-            addCommand("添加子任务", delegate { BeginStep(task, path); });
+            var addStep = addCommand("添加子任务", delegate { BeginStep(task, path); });
             if (path.Length == 0)
             {
                 addCommand("编辑", delegate { EditTask(task); });
@@ -775,7 +775,7 @@ namespace Xiaohei
                     Render(false);
                 }).IsEnabled = !task.IsLongTerm;
             }
-            PetMenu.ApplySurface(menu, Owner ?? this);
+            PetMenu.ApplySurface(menu, Owner ?? this, path.Length == 0 ? null : addStep);
             menu.Closed += delegate
             {
                 Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(delegate
