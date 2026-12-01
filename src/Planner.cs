@@ -56,11 +56,13 @@ namespace Xiaohei
             "<Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='tile' Property='BorderBrush' Value='#267647'/></Trigger>" +
             "<Trigger Property='IsPressed' Value='True'><Setter TargetName='tile' Property='Opacity' Value='.75'/></Trigger>" +
             "</ControlTemplate.Triggers></ControlTemplate>");
+        private static readonly double[] TaskCheckSizes = { 18, 15, 13, 12, 11 };
         private static readonly ControlTemplate CheckSkin = (ControlTemplate)XamlReader.Parse(
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='CheckBox'>" +
             "<StackPanel Orientation='Horizontal' Background='Transparent'><Grid Width='27' Height='28'><Border x:Name='halo' Width='25' Height='25' CornerRadius='9' Background='Transparent'/>" +
-            "<Border x:Name='box' Width='18' Height='18' CornerRadius='6' Background='#FCFDF9' BorderBrush='#72907D' BorderThickness='1.5'/>" +
-            "<Path x:Name='tick' Data='M 1,5 L 4,8 L 10,1' Stroke='White' StrokeThickness='2' StrokeLineJoin='Round' StrokeStartLineCap='Round' StrokeEndLineCap='Round' HorizontalAlignment='Center' VerticalAlignment='Center' Visibility='Hidden'/></Grid><ContentPresenter VerticalAlignment='Center'/></StackPanel>" +
+            "<Border Width='18' Height='18' Padding='{TemplateBinding Padding}' UseLayoutRounding='False'><Viewbox><Grid Width='18' Height='18'>" +
+            "<Border x:Name='box' CornerRadius='6' Background='#FCFDF9' BorderBrush='#72907D' BorderThickness='1.5'/>" +
+            "<Path x:Name='tick' Data='M 1,5 L 4,8 L 10,1' Stroke='White' StrokeThickness='2' StrokeLineJoin='Round' StrokeStartLineCap='Round' StrokeEndLineCap='Round' HorizontalAlignment='Center' VerticalAlignment='Center' Visibility='Hidden'/></Grid></Viewbox></Border></Grid><ContentPresenter VerticalAlignment='Center'/></StackPanel>" +
             "<ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='halo' Property='Background' Value='#E1E9DE'/><Setter TargetName='box' Property='BorderBrush' Value='#365D45'/><Setter TargetName='box' Property='Background' Value='#E5EDE1'/></Trigger>" +
             "<Trigger Property='IsChecked' Value='True'><Setter TargetName='box' Property='Background' Value='#365D45'/><Setter TargetName='box' Property='BorderBrush' Value='#365D45'/><Setter TargetName='tick' Property='Visibility' Value='Visible'/></Trigger>" +
             "<Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='halo' Property='Background' Value='#CBD9C8'/></Trigger></ControlTemplate.Triggers></ControlTemplate>");
@@ -245,22 +247,30 @@ namespace Xiaohei
             if (weekly) DrawWeek(); else DrawDay();
             // An open step's parent can leave this date at midnight. Keep the input with its
             // original task; keeping the element in the tree also preserves any IME composition.
-            if (stepRow != null && !nextSections.Contains(stepRow))
+            if (stepRow != null && !nextSections.Contains(stepCard ?? stepRow))
             {
-                nextSections.Add(Label("为「" + stepParent.Title + "」添加子任务", ControlSize, Muted));
-                nextSections.Add(stepRow);
+                string name = stepPath.Length == 0 ? stepParent.Title : stepPath.Last().Title;
+                nextSections.Add(Label("为「" + name + "」添加子任务", ControlSize, Muted));
+                if (stepPath.Length == 0) nextSections.Add(stepRow);
+                else TaskRow(stepParent, selected);
             }
             dayListEnd = !weekly ? nextSections.LastOrDefault() : null;
             calendarShell.Visibility = weekly ? Visibility.Collapsed : Visibility.Visible;
             if (!weekly) DrawMonth();
-            for (int i = sections.Children.Count - 1; i >= 0; i--)
-                if (sections.Children[i] != draftRow && sections.Children[i] != stepRow)
-                    sections.Children.RemoveAt(i);
-            for (int i = 0; i < nextSections.Count; i++)
-                if (nextSections[i] != draftRow && nextSections[i] != stepRow || !sections.Children.Contains(nextSections[i]))
-                    sections.Children.Insert(i, nextSections[i]);
+            ReplaceRows(sections, nextSections);
             if (reset) scroll.ScrollToTop();
             RequestDayHeight();
+        }
+
+        private void ReplaceRows(Panel panel, List<UIElement> rows)
+        {
+            for (int i = panel.Children.Count - 1; i >= 0; i--)
+            {
+                var child = panel.Children[i];
+                if (child != draftRow && child != stepRow && child != stepCard) panel.Children.RemoveAt(i);
+            }
+            for (int i = 0; i < rows.Count; i++)
+                if (i >= panel.Children.Count || panel.Children[i] != rows[i]) panel.Children.Insert(i, rows[i]);
         }
 
         private void AddTab(string text, bool week)
@@ -636,11 +646,13 @@ namespace Xiaohei
 
         private void TaskRow(TaskItem task, DateTime displayDay)
         {
-            var lines = new StackPanel();
+            var rows = new List<UIElement>();
+            var rootPath = new PlanStep[0];
             var row = new DockPanel();
-            var mainCheck = TaskCheck(task, null, displayDay);
+            var mainCheck = TaskCheck(task, rootPath, displayDay);
             DockPanel.SetDock(mainCheck, Dock.Left);
             row.Children.Add(mainCheck);
+            AddTaskMenu(row, task, rootPath);
             var edit = TaskAction("", delegate { EditTask(task); }, Ink);
             edit.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             edit.Padding = new Thickness(1, 0, 1, 0);
@@ -649,44 +661,71 @@ namespace Xiaohei
             TaskDetails(edit, title);
             AutomationProperties.SetName(edit, "编辑任务：" + task.Title);
             row.Children.Add(new Border { Style = TaskSurface, Child = edit });
-            lines.Children.Add(row);
+            rows.Add(row);
             if (!task.IsLongTerm && task.Day != DayKey(displayDay))
-                lines.Children.Add(Label("已顺延至 " + DateTime.ParseExact(task.Day, "yyyy-MM-dd",
+                rows.Add(Label("已顺延至 " + DateTime.ParseExact(task.Day, "yyyy-MM-dd",
                     CultureInfo.InvariantCulture).ToString("M月d日", Zh), MetaSize, Muted));
-            foreach (var step in task.Steps)
+            AddStepRows(rows, task, task.Steps, rootPath, displayDay);
+
+            bool editingNested = stepParent == task && stepPath.Length > 0;
+            var group = editingNested ? stepCard : null;
+            if (group == null)
             {
+                group = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(11),
+                    Margin = new Thickness(0, 2, 0, 3), Background = Paper, Padding = new Thickness(4, 3, 4, 3),
+                    Child = new StackPanel() };
+                if (editingNested) stepCard = group;
+            }
+            group.BorderBrush = store.IsAlert(task) ? Alert : Line;
+            ReplaceRows((StackPanel)group.Child, rows);
+            AutomationProperties.SetName(group, "任务详情：" + task.Title);
+            AutomationProperties.SetHelpText(group, String.Join(Environment.NewLine, new[] { task.Title }
+                .Concat(task.AllSteps().Select(step => (step.Done ? "☑ " : "☐ ") + step.Title))));
+            nextSections.Add(group);
+            if (stepParent == task && !editingNested) nextSections.Add(stepRow);
+        }
+
+        private static double StepIndent(int depth)
+        {
+            // Use smaller offsets beyond level three to keep names readable in a narrow planner.
+            return 16 * Math.Min(3, depth) + 8 * Math.Max(0, Math.Min(depth, 7) - 3);
+        }
+
+        private void AddStepRows(List<UIElement> rows, TaskItem task, List<PlanStep> steps,
+            PlanStep[] ancestors, DateTime displayDay)
+        {
+            foreach (var step in steps)
+            {
+                var path = ancestors.Concat(new[] { step }).ToArray();
                 var line = new DockPanel();
-                var check = TaskCheck(task, step, displayDay);
+                var check = TaskCheck(task, path, displayDay);
                 DockPanel.SetDock(check, Dock.Left);
                 line.Children.Add(check);
+                AddTaskMenu(line, task, path);
                 var text = PreviewLine(step.Title, step.Done, ControlSize);
                 var textArea = new Border { Background = Brushes.Transparent, Child = text };
                 TaskDetails(textArea, text);
                 line.Children.Add(textArea);
-                lines.Children.Add(new Border { Style = TaskSurface, Child = line, Margin = new Thickness(19, 0, 0, 0) });
+                rows.Add(new Border { Style = TaskSurface, Child = line, Margin = new Thickness(StepIndent(path.Length), 0, 0, 0) });
+                AddStepRows(rows, task, step.Children, path, displayDay);
+                if (stepParent == task && stepPath.LastOrDefault() == step) rows.Add(stepRow);
             }
+        }
+
+        private void AddTaskMenu(DockPanel row, TaskItem task, PlanStep[] path)
+        {
             Button more = null;
-            more = TaskAction("⋯", delegate { OpenTaskMenu(more, task); }, Muted);
+            more = TaskAction("⋯", delegate { OpenTaskMenu(more, task, path); }, Muted);
             more.Width = 30;
             more.FontSize = 16;
             more.Padding = new Thickness(0);
-            AutomationProperties.SetName(more, "任务操作：" + task.Title);
+            AutomationProperties.SetName(more, path.Length == 0 ? "任务操作：" + task.Title : "子任务操作：" + path.Last().Title);
             var actions = new Border { Style = TaskSurface, Child = more, VerticalAlignment = VerticalAlignment.Center };
-            var card = new DockPanel();
             DockPanel.SetDock(actions, Dock.Right);
-            card.Children.Add(actions);
-            card.Children.Add(lines);
-            var group = new Border { BorderBrush = store.IsAlert(task) ? Alert : Line, BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(11), Margin = new Thickness(0, 2, 0, 3),
-                Background = Paper, Padding = new Thickness(4, 3, 4, 3), Child = card };
-            AutomationProperties.SetName(group, "任务详情：" + task.Title);
-            AutomationProperties.SetHelpText(group, String.Join(Environment.NewLine, new[] { task.Title }
-                .Concat(task.Steps.Select(step => (step.Done ? "☑ " : "☐ ") + step.Title))));
-            nextSections.Add(group);
-            if (stepParent == task) nextSections.Add(stepRow);
+            row.Children.Add(actions);
         }
 
-        private void OpenTaskMenu(Button trigger, TaskItem task)
+        private void OpenTaskMenu(Button trigger, TaskItem task, PlanStep[] path)
         {
             var menu = new ContextMenu { PlacementTarget = trigger, Placement = PlacementMode.Custom };
             menu.CustomPopupPlacementCallback = delegate(Size size, Size target, Point offset)
@@ -723,17 +762,20 @@ namespace Xiaohei
                 menu.Items.Add(item);
                 return item;
             };
-            addCommand("添加子任务", delegate { BeginStep(task); });
-            addCommand("编辑", delegate { EditTask(task); });
-            addCommand("删除", delegate { if (DeleteTask(this, task)) Render(false); });
-            addCommand("转长期", delegate
+            var addStep = addCommand("添加子任务", delegate { BeginStep(task, path); });
+            if (path.Length == 0)
             {
-                if (stepParent == task && !FinishStep(true)) return;
-                task.IsLongTerm = true;
-                Persist(this, delegate { task.IsLongTerm = false; });
-                Render(false);
-            }).IsEnabled = !task.IsLongTerm;
-            PetMenu.ApplySurface(menu, Owner ?? this);
+                addCommand("编辑", delegate { EditTask(task); });
+                addCommand("删除", delegate { if (DeleteTask(this, task)) Render(false); });
+                addCommand("转长期", delegate
+                {
+                    if (stepParent == task && !FinishStep(true)) return;
+                    task.IsLongTerm = true;
+                    Persist(this, delegate { task.IsLongTerm = false; });
+                    Render(false);
+                }).IsEnabled = !task.IsLongTerm;
+            }
+            PetMenu.ApplySurface(menu, Owner ?? this, path.Length == 0 ? null : addStep);
             menu.Closed += delegate
             {
                 Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(delegate
@@ -825,30 +867,36 @@ namespace Xiaohei
             return label;
         }
 
-        private CheckBox TaskCheck(TaskItem task, PlanStep step, DateTime displayDay)
+        private CheckBox TaskCheck(TaskItem task, PlanStep[] path, DateTime displayDay)
         {
+            var step = path.LastOrDefault();
+            double glyphSize = TaskCheckSizes[Math.Min(path.Length, TaskCheckSizes.Length - 1)];
             var check = new CheckBox { IsChecked = step == null ? task.Done : step.Done, Template = CheckSkin, FocusVisualStyle = null,
+                Padding = new Thickness((TaskCheckSizes[0] - glyphSize) / 2),
                 Margin = new Thickness(0, 0, 3, 0), VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
             AutomationProperties.SetName(check, step == null ? "完成任务：" + task.Title : "完成子任务：" + step.Title);
             check.Click += delegate
             {
                 bool wasDone = task.Done;
-                var before = task.Steps.Select(item => item.Done).ToArray();
+                var subtree = step == null ? task.AllSteps() : step.SelfAndDescendants();
+                var before = new Dictionary<PlanStep, bool>();
                 bool mark = check.IsChecked == true;
-                if (step == null)
+                foreach (var item in subtree)
                 {
-                    foreach (var item in task.Steps) item.Done = mark;
-                    task.Done = mark;
+                    before.Add(item, item.Done);
+                    item.Done = mark;
                 }
-                else
+                for (int i = path.Length - 2; i >= 0; i--)
                 {
-                    step.Done = mark;
-                    task.Done = task.Steps.All(item => item.Done);
+                    var parent = path[i];
+                    before.Add(parent, parent.Done);
+                    parent.Done = parent.Children.All(child => child.Done);
                 }
+                task.Done = step == null ? mark : task.Steps.All(item => item.Done);
                 if (!Persist(this, delegate
                 {
                     task.Done = wasDone;
-                    for (int i = 0; i < before.Length; i++) task.Steps[i].Done = before[i];
+                    foreach (var entry in before) entry.Key.Done = entry.Value;
                     check.IsChecked = step == null ? task.Done : step.Done;
                 })) return;
                 Render(false);
@@ -1027,7 +1075,7 @@ namespace Xiaohei
             if (existing != null && !existing.IsLongTerm)
             {
                 conversion = new CheckBox { Content = "转为长期任务", Template = CheckSkin, FocusVisualStyle = null, Foreground = Leaf, FontSize = ControlSize,
-                    VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
+                    Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
                 AutomationProperties.SetName(conversion, "转为长期任务");
                 DockPanel.SetDock(conversion, Dock.Right);
                 contextRow.Children.Add(conversion);

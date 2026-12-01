@@ -55,8 +55,10 @@ namespace Xiaohei
             trigger.BringIntoView();
             planner.UpdateLayout();
             var center = trigger.TranslatePoint(new Point(trigger.ActualWidth / 2, trigger.ActualHeight / 2), card);
-            Require(Math.Abs(center.Y - card.ActualHeight / 2) <= 1 && center.X > card.ActualWidth * .75,
-                "The dots must be at the right, centered across the entire task card");
+            var titleButton = Button(planner, "编辑任务：" + title);
+            var titleCenter = titleButton.TranslatePoint(new Point(0, titleButton.ActualHeight / 2), card);
+            Require(Math.Abs(center.Y - titleCenter.Y) <= 1 && center.X > card.ActualWidth * .75,
+                "The top-level task menu must be on the right of its own title row");
             Click(trigger);
             var menu = trigger.ContextMenu;
             Require(menu.IsOpen && menu.IsVisible && planner.IsVisible && menu.PlacementTarget == trigger &&

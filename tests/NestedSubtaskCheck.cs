@@ -1,0 +1,282 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace Xiaohei
+{
+    internal static class NestedSubtaskCheck
+    {
+        private static readonly DateTime Today = new DateTime(2026, 12, 1, 10, 0, 0);
+        private const string Leaf = "核对大量样例和每一项回归结果并整理反馈";
+
+        private static void Require(bool condition, string message)
+        {
+            if (!condition) throw new InvalidOperationException(message);
+        }
+
+        private static IEnumerable<T> Find<T>(DependencyObject parent) where T : FrameworkElement
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            {
+                var child = VisualTreeHelper.GetChild(parent, i);
+                if (child is T && ((T)child).IsVisible) yield return (T)child;
+                foreach (var descendant in Find<T>(child)) yield return descendant;
+            }
+        }
+
+        private static T Named<T>(Planner planner, string name) where T : FrameworkElement
+        {
+            return Find<T>(planner).Single(x => AutomationProperties.GetName(x) == name ||
+                (x is ContentControl && (x as ContentControl).Content as string == name));
+        }
+
+        private static void Click(Planner planner, string name)
+        {
+            var button = Named<Button>(planner, name);
+            Require(button.IsEnabled, "Button is disabled: " + name);
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            planner.UpdateLayout();
+        }
+
+        private static TextBox Begin(Planner planner, string parent, bool checkMenu = false, string focusedMenuPreview = null)
+        {
+            var trigger = Named<Button>(planner, "子任务操作：" + parent);
+            trigger.BringIntoView();
+            planner.UpdateLayout();
+            trigger.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Require(trigger.ContextMenu.IsOpen, "Step menu did not open for " + parent);
+            var command = trigger.ContextMenu.Items.OfType<MenuItem>().Single();
+            Require((string)command.Header == "添加子任务", "Unexpected subtask menu command");
+            if (checkMenu)
+            {
+                var menu = trigger.ContextMenu;
+                menu.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(delegate {}));
+                if (focusedMenuPreview != null)
+                    Require(command.Focus() && command.IsKeyboardFocused, "Could not focus the add-subtask command");
+                menu.UpdateLayout();
+                var row = (Border)command.Template.FindName("Row", command);
+                Require(command.FocusVisualStyle == null && !Find<Border>(menu).Any(b =>
+                    b.BorderThickness != new Thickness(0) && b.BorderBrush != null && b.BorderBrush.Opacity > 0),
+                    "A single-action menu should have no outline, including during keyboard focus");
+                var origin = row.TranslatePoint(new Point(), menu);
+                Require(Math.Abs(origin.X) < 1 && Math.Abs(origin.Y) < 1 &&
+                    Math.Abs(menu.ActualWidth - row.ActualWidth) < 1 && Math.Abs(menu.ActualHeight - row.ActualHeight) < 1,
+                    "The rounded action row should fill the popup without an outer margin");
+                var idle = new MenuItem { Template = command.Template, Header = command.Header };
+                idle.ApplyTemplate();
+                var idleRow = (Border)idle.Template.FindName("Row", idle);
+                var idleFill = idleRow.Background as SolidColorBrush;
+                Require(row.CornerRadius.TopLeft > 0 && idleFill != null && idleFill.Color.A == 255,
+                    "The idle action row should have an opaque rounded background");
+                var header = Find<ContentPresenter>(row).Single();
+                var text = new FormattedText((string)command.Header, command.Language.GetSpecificCulture(),
+                    command.FlowDirection, new Typeface(command.FontFamily, command.FontStyle, command.FontWeight,
+                    command.FontStretch), command.FontSize, command.Foreground, VisualTreeHelper.GetDpi(command).PixelsPerDip);
+                Require(header.ActualWidth >= text.Width - 1 && header.ActualHeight >= text.Height - 1,
+                    "The full add-subtask label must fit inside the menu");
+                Require(Math.Abs(row.ActualWidth - text.Width - row.Padding.Left - row.Padding.Right) < 2,
+                    "A single-action menu should have only its label and horizontal padding");
+                if (focusedMenuPreview != null)
+                {
+                    var fill = row.Background as SolidColorBrush;
+                    Require(fill != null && fill.Color.G < idleFill.Color.G, "Keyboard focus should darken the action row");
+                    SavePreview(menu, focusedMenuPreview);
+                }
+            }
+            command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            planner.UpdateLayout();
+            Require(planner.OwnedWindows.Count == 0, "Nested draft must stay inline");
+            return Named<TextBox>(planner, "子任务名称");
+        }
+
+        private static void Add(Planner planner, string parent, string child)
+        {
+            Begin(planner, parent).Text = child;
+            Click(planner, "保存子任务");
+        }
+
+        private static void Toggle(Planner planner, string name, bool done)
+        {
+            var box = Named<CheckBox>(planner, name);
+            box.IsChecked = done;
+            box.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            planner.UpdateLayout();
+        }
+
+        private static Rect Bounds(FrameworkElement control, Planner planner)
+        {
+            return new Rect(control.TranslatePoint(new Point(), planner), control.RenderSize);
+        }
+
+        private static void CheckLayout(Planner planner, string title, bool root = false)
+        {
+            var check = Bounds(Named<CheckBox>(planner, (root ? "完成任务：" : "完成子任务：") + title), planner);
+            var label = Bounds(Find<TextBlock>(planner).Single(x => x.Text == title), planner);
+            var more = Bounds(Named<Button>(planner, (root ? "任务操作：" : "子任务操作：") + title), planner);
+            Require(check.Right <= label.Left + 1 && label.Width > 30 && label.Right <= more.Left + 1 &&
+                more.Right <= planner.ActualWidth && Math.Abs(label.Top + label.Height / 2 - more.Top - more.Height / 2) < 3,
+                "Overlapping or misaligned step controls in a 300 DIP window: " + title);
+        }
+
+        private static Rect GlyphBounds(CheckBox check, string partName)
+        {
+            var part = (FrameworkElement)check.Template.FindName(partName, check);
+            Require(part.IsVisible, "Checked glyph is hidden: " + partName);
+            return part.TransformToAncestor(check).TransformBounds(new Rect(part.RenderSize));
+        }
+
+        private static void CheckDepthSizes(Planner planner)
+        {
+            string[] titles = { "发布验证", "回归测试", "检查接口", Leaf, "复查数值", "核对单位" };
+            double[] sizes = { 18, 15, 13, 12, 11, 11 };
+            double previousTick = 0;
+            for (int depth = 0; depth < titles.Length; depth++)
+            {
+                var check = Named<CheckBox>(planner, (depth == 0 ? "完成任务：" : "完成子任务：") + titles[depth]);
+                var box = GlyphBounds(check, "box");
+                var tick = GlyphBounds(check, "tick");
+                Require(Math.Abs(box.Width - sizes[depth]) < 0.1 && Math.Abs(box.Height - sizes[depth]) < 0.1 &&
+                    box.Contains(tick) && tick.Width >= 5 && (depth == 0 || (depth < 5 ? tick.Width < previousTick :
+                    Math.Abs(tick.Width - previousTick) < 0.1)), "Incorrect box or checkmark size at depth " + depth);
+                Require(check.ActualWidth >= 26.5 && check.ActualHeight >= 27.5 &&
+                    check.InputHitTest(new Point(1, 1)) != null && check.InputHitTest(new Point(26, 27)) != null,
+                    "Shrinking the glyph reduced its click target at depth " + depth + ": " + check.RenderSize);
+                CheckLayout(planner, titles[depth], depth == 0);
+                previousTick = tick.Width;
+            }
+        }
+
+        private static void SavePreview(FrameworkElement page, string path)
+        {
+            var bitmap = new RenderTargetBitmap((int)Math.Ceiling(page.ActualWidth * 1.5),
+                (int)Math.Ceiling(page.ActualHeight * 1.5), 144, 144, PixelFormats.Pbgra32);
+            bitmap.Render(page);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using (var output = File.Create(path)) encoder.Save(output);
+        }
+
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            var dir = Path.Combine("work", "nested-ui-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new Store(dir, () => Today) { CalendarCollapsed = true, LongTermListCollapsed = false };
+                var task = new TaskItem { Id = "day", Day = "2026-12-01", Title = "发布验证", Notes = "回归测试\n验收" };
+                store.Tasks.Add(task);
+                store.Tasks.Add(new TaskItem { Id = "long", IsLongTerm = true, Title = "长期研究", Notes = "资料分析" });
+                store.Save();
+                var planner = new Planner(store) { Width = 300, Height = 600, ShowInTaskbar = false };
+                planner.Show(); planner.UpdateLayout();
+
+                var draft = Begin(planner, "回归测试", true, args.Length > 1 ? args[1] : null);
+                var first = Named<CheckBox>(planner, "完成子任务：回归测试");
+                var sibling = Named<CheckBox>(planner, "完成子任务：验收");
+                Require(Bounds(first, planner).Bottom <= Bounds(draft, planner).Top + 1 &&
+                    Bounds(draft, planner).Bottom <= Bounds(sibling, planner).Top + 1, "Editor is outside its parent's subtree");
+                draft.Text = "检查接口";
+                planner.RefreshSchedule(Today);
+                Require(Named<TextBox>(planner, "子任务名称").Text == "检查接口", "A schedule refresh lost the nested draft");
+                var enter = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(draft),
+                    Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                draft.RaiseEvent(enter);
+                planner.UpdateLayout();
+                Require(enter.Handled, "Enter should save the inline nested task");
+                Add(planner, "检查接口", Leaf);
+                Begin(planner, Leaf).Text = "放弃这条";
+                Click(planner, "取消子任务");
+                CheckLayout(planner, Leaf);
+                var branch = task.Steps[0];
+                var leaf = branch.Children.Single().Children.Single();
+                Require(leaf.Title == Leaf && leaf.Children.Count == 0 && task.Steps[1].Children.Count == 0,
+                    "Wrong branch or canceled child persisted");
+                Toggle(planner, "完成子任务：" + Leaf, true);
+                Require(branch.Done && branch.Children[0].Done && !task.Done && !task.Steps[1].Done,
+                    "Checking a leaf must update its ancestors without completing its sibling");
+                Toggle(planner, "完成任务：发布验证", true);
+                Require(task.Done && task.Steps[1].Done, "Root checkbox did not complete the other branch");
+                var retry = Begin(planner, Leaf);
+                Require(retry.AcceptsReturn, "Nested editor must accept multiline input");
+                var initialHeight = retry.ActualHeight;
+                string[] batch = { "复查数值", "校准", "复查曲线", "校准" };
+                retry.SelectedText = "  复查数值  \r\n\t \r\n校准\n复查曲线\r校准\r\n";
+                planner.RefreshSchedule(Today);
+                planner.UpdateLayout();
+                var batchDraft = retry.Text;
+                var inputBounds = Bounds(retry, planner);
+                var saveBounds = Bounds(Named<Button>(planner, "保存子任务"), planner);
+                var cancelBounds = Bounds(Named<Button>(planner, "取消子任务"), planner);
+                Require(inputBounds.Height > initialHeight && inputBounds.Width > 30 &&
+                    inputBounds.Right <= saveBounds.Left + 1 && saveBounds.Right <= cancelBounds.Left + 1 &&
+                    cancelBounds.Right <= planner.ActualWidth && leaf.Children.Count == 0,
+                    "Multiline editor should preview the batch without saving or overlapping its actions");
+                bool sawError = false;
+                using (File.Open(Path.Combine(dir, "planner.xml"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    planner.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate
+                    {
+                        var prompt = planner.OwnedWindows.Cast<Window>().Single();
+                        sawError = Find<TextBlock>(prompt).Any(t => t.Text.StartsWith("保存失败"));
+                        prompt.Close();
+                    }));
+                    Click(planner, "保存子任务");
+                }
+                Require(sawError && task.Done && branch.Done && leaf.Done && leaf.Children.Count == 0 &&
+                    Named<TextBox>(planner, "子任务名称").Text == batchDraft, "A failed nested save altered progress or lost its draft");
+                Click(planner, "保存子任务");
+                Require(leaf.Children.Select(c => c.Title).SequenceEqual(batch) && leaf.Children.All(c => !c.Done) &&
+                    branch.Children.Count == 1 && task.Steps[1].Children.Count == 0,
+                    "Batch import must trim titles, skip blank lines, and append each sibling exactly once in input order");
+                Require(!task.Done && !branch.Done && !leaf.Done && task.Steps[1].Done,
+                    "Adding below a completed leaf must reopen only its ancestor path");
+                Add(planner, "资料分析", "评审方法");
+                if (args.Length > 0)
+                {
+                    planner.Width = 356;
+                    planner.UpdateLayout();
+                    SavePreview((FrameworkElement)planner.Content, args[0]);
+                    planner.Width = 300;
+                    planner.UpdateLayout();
+                }
+                Click(planner, "每周汇总");
+                CheckLayout(planner, "复查数值");
+                Toggle(planner, "完成子任务：回归测试", true);
+                Require(task.Done && leaf.Children.All(c => c.Done), "Toggling a branch must update its deepest descendants");
+                Add(planner, "复查数值", "核对单位");
+                var parentBox = Named<CheckBox>(planner, "完成子任务：复查数值");
+                var childBox = Named<CheckBox>(planner, "完成子任务：核对单位");
+                Require(Bounds(childBox, planner).Left > Bounds(parentBox, planner).Left,
+                    "The fifth-level subtask must still be distinguishable from its parent");
+                Toggle(planner, "完成子任务：核对单位", true);
+                CheckDepthSizes(planner);
+                Toggle(planner, "完成子任务：核对单位", false);
+                planner.Close();
+                var reloaded = new Store(dir, () => Today);
+                var savedTask = reloaded.Tasks.Single(t => t.Id == "day");
+                var savedBatch = savedTask.Steps[0].Children.Single().Children.Single().Children;
+                Require(savedBatch.Select(c => c.Title).SequenceEqual(batch) && savedBatch.Skip(1).All(c => c.Done),
+                    "Reload changed the order, duplicates or checkboxes of the batch");
+                var deepest = savedBatch.First().Children.Single();
+                Require(deepest.Title == "核对单位" && !deepest.Done && !savedTask.Done && savedTask.Steps[1].Done,
+                    "Weekly additions or check states did not survive reload");
+                Require(reloaded.Tasks.Single(t => t.IsLongTerm).Steps.Single().Children.Single().Title == "评审方法",
+                    "Long-term task lost its nested branch after reload");
+                Console.WriteLine("Passed nested day, week, long-term, draft, checkbox, layout and reload checks.");
+                return 0;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+            finally { app.Shutdown(); }
+        }
+    }
+}

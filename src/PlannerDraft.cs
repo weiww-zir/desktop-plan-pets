@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -16,7 +17,8 @@ namespace Xiaohei
         private bool draftLongTerm;
         private bool draftComposing;
         private TaskItem stepParent;
-        private Border stepRow;
+        private PlanStep[] stepPath;
+        private Border stepCard, stepRow;
         private TextBox stepTitle;
 
         private bool FinishOpenEditors()
@@ -24,31 +26,38 @@ namespace Xiaohei
             return FinishDraft(true) && FinishStep(true);
         }
 
-        private void BeginStep(TaskItem parent)
+        private void BeginStep(TaskItem parent, PlanStep[] path)
         {
-            if (stepParent != parent)
+            if (stepParent != parent || stepPath.LastOrDefault() != path.LastOrDefault())
             {
                 if (!FinishOpenEditors()) return;
                 stepParent = parent;
+                stepPath = path;
                 var layout = new DockPanel();
                 stepRow = new Border { Child = layout, Padding = new Thickness(4),
-                    Margin = new Thickness(16, 0, 0, 5), CornerRadius = new CornerRadius(10),
-                    BorderThickness = new Thickness(1), BorderBrush = TodayRing, Background = Paper };
+                    Margin = new Thickness(StepIndent(path.Length + 1), 0, 0, 5), CornerRadius = new CornerRadius(10),
+                    BorderThickness = new Thickness(path.Length == 0 ? 1 : 0), BorderBrush = TodayRing,
+                    Background = path.Length == 0 ? Paper : Header };
                 var cancel = Button("取消", CancelStep, Brushes.Transparent, Muted);
+                cancel.VerticalAlignment = VerticalAlignment.Center;
                 AutomationProperties.SetName(cancel, "取消子任务");
                 DockPanel.SetDock(cancel, Dock.Right);
                 layout.Children.Add(cancel);
                 var save = Button("保存", delegate { if (FinishStep(false)) Render(false); }, Leaf, Brushes.White);
+                save.VerticalAlignment = VerticalAlignment.Center;
                 AutomationProperties.SetName(save, "保存子任务");
                 DockPanel.SetDock(save, Dock.Right);
                 layout.Children.Add(save);
                 var input = new Grid { Margin = new Thickness(0, 0, 4, 0) };
                 stepTitle = new TextBox { Template = InputSkin, Background = Brushes.Transparent,
+                    AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxLines = 5,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
                     BorderThickness = new Thickness(0), FocusVisualStyle = null,
                     Padding = new Thickness(6, 3, 6, 3), FontSize = BodySize, VerticalContentAlignment = VerticalAlignment.Center };
                 AutomationProperties.SetName(stepTitle, "子任务名称");
+                AutomationProperties.SetHelpText(stepTitle, "每行一项，可以粘贴多行。Shift+回车换行，回车保存。");
                 input.Children.Add(stepTitle);
-                var hint = Label("输入子任务名称", BodySize, Muted);
+                var hint = Label("每行一项", BodySize, Muted);
                 hint.IsHitTestVisible = false;
                 hint.Margin = new Thickness(7, 0, 0, 0);
                 input.Children.Add(hint);
@@ -64,9 +73,9 @@ namespace Xiaohei
                 TrackDraftInput(stepRow);
                 stepTitle.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
                 {
-                    if (e.Key != Key.Enter || draftComposing || e.IsRepeat) return;
+                    if (e.Key != Key.Enter || draftComposing || Keyboard.Modifiers == ModifierKeys.Shift) return;
                     e.Handled = true;
-                    if (FinishStep(false)) Render(false);
+                    if (!e.IsRepeat && FinishStep(false)) Render(false);
                 };
                 Render(false);
             }
@@ -81,15 +90,19 @@ namespace Xiaohei
             if (text.Length == 0 && !leaving) { stepTitle.Focus(); return false; }
             if (text.Length > 0)
             {
-                int before = stepParent.Steps.Count;
+                var children = stepPath.Length == 0 ? stepParent.Steps : stepPath.Last().Children;
+                int before = children.Count;
                 bool wasDone = stepParent.Done;
+                var completedAncestors = stepPath.Where(step => step.Done).ToList();
                 foreach (string line in text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                     if (!String.IsNullOrWhiteSpace(line))
-                        stepParent.Steps.Add(new PlanStep { Title = line.Trim() });
+                        children.Add(new PlanStep { Title = line.Trim() });
+                foreach (var ancestor in completedAncestors) ancestor.Done = false;
                 stepParent.Done = false;
                 if (!Persist(this, delegate
                 {
-                    stepParent.Steps.RemoveRange(before, stepParent.Steps.Count - before);
+                    children.RemoveRange(before, children.Count - before);
+                    foreach (var ancestor in completedAncestors) ancestor.Done = true;
                     stepParent.Done = wasDone;
                 })) return false;
             }
@@ -100,6 +113,8 @@ namespace Xiaohei
         private void ClearStep()
         {
             stepParent = null;
+            stepPath = null;
+            stepCard = null;
             stepRow = null;
             stepTitle = null;
             draftComposing = false;

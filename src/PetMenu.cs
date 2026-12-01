@@ -16,6 +16,7 @@ namespace Xiaohei
                     xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
     <SolidColorBrush x:Key='PopupFill' Color='#D6DFD4'/>
     <SolidColorBrush x:Key='PopupEdge' Color='#8DA38F'/>
+    <SolidColorBrush x:Key='MenuItemFillActive' Color='#BACDBB'/>
     <SolidColorBrush x:Key='PopupHeader' Color='#C5D3C3'/>
     <SolidColorBrush x:Key='PopupInk' Color='#23362C'/>
     <Style x:Key='Surface' TargetType='Border'>
@@ -30,10 +31,25 @@ namespace Xiaohei
             <ItemsPresenter KeyboardNavigation.DirectionalNavigation='Cycle'/>
         </Border>
     </ControlTemplate>
+    <ControlTemplate x:Key='SingleActionMenuSkin' TargetType='ContextMenu'>
+        <ItemsPresenter KeyboardNavigation.DirectionalNavigation='Cycle'/>
+    </ControlTemplate>
+    <ControlTemplate x:Key='SingleActionSkin' TargetType='MenuItem'>
+        <Border x:Name='Row' CornerRadius='9' Padding='11,1' MinHeight='33' Background='{StaticResource PopupFill}'>
+            <ContentPresenter ContentSource='Header' RecognizesAccessKey='True' VerticalAlignment='Center'/>
+        </Border>
+        <ControlTemplate.Triggers>
+            <Trigger Property='IsHighlighted' Value='True'>
+                <Setter TargetName='Row' Property='Background' Value='{StaticResource MenuItemFillActive}'/>
+            </Trigger>
+            <Trigger Property='IsKeyboardFocused' Value='True'>
+                <Setter TargetName='Row' Property='Background' Value='{StaticResource MenuItemFillActive}'/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
     <ControlTemplate x:Key='ItemSkin' TargetType='MenuItem'>
         <Grid Background='Transparent'>
-            <Border x:Name='Row' CornerRadius='9' Padding='10,0,8,0' MinHeight='33'
-                    BorderBrush='Transparent' BorderThickness='1'>
+            <Border x:Name='Row' CornerRadius='9' Padding='11,1,9,1' MinHeight='33'>
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width='*'/>
@@ -68,15 +84,16 @@ namespace Xiaohei
             </Trigger>
             <Trigger Property='IsChecked' Value='True'>
                 <Setter TargetName='SelectedMark' Property='Visibility' Value='Visible'/>
+                <Setter TargetName='Row' Property='Background' Value='{StaticResource MenuItemFillActive}'/>
             </Trigger>
             <Trigger Property='IsHighlighted' Value='True'>
-                <Setter TargetName='Row' Property='Background' Value='#E5EDE1'/>
+                <Setter TargetName='Row' Property='Background' Value='{StaticResource MenuItemFillActive}'/>
             </Trigger>
             <Trigger Property='IsSubmenuOpen' Value='True'>
-                <Setter TargetName='Row' Property='Background' Value='#E5EDE1'/>
+                <Setter TargetName='Row' Property='Background' Value='{StaticResource MenuItemFillActive}'/>
             </Trigger>
             <Trigger Property='IsKeyboardFocused' Value='True'>
-                <Setter TargetName='Row' Property='BorderBrush' Value='#809C84'/>
+                <Setter TargetName='Row' Property='Background' Value='{StaticResource MenuItemFillActive}'/>
             </Trigger>
             <Trigger Property='IsEnabled' Value='False'>
                 <Setter TargetName='Row' Property='Opacity' Value='.48'/>
@@ -113,12 +130,20 @@ namespace Xiaohei
             }));
         }
 
-        internal static void ApplySurface(ContextMenu menu, Window pet)
+        internal static void ApplySurface(ContextMenu menu, Window pet, MenuItem singleAction = null)
         {
             menu.FontFamily = new FontFamily("Microsoft YaHei UI");
             menu.FontSize = 13;
             menu.Foreground = PopupInk;
             menu.Background = Brushes.Transparent;
+            if (singleAction != null)
+            {
+                menu.HasDropShadow = false;
+                menu.Template = (ControlTemplate)Skin["SingleActionMenuSkin"];
+                singleAction.FocusVisualStyle = null;
+                singleAction.Template = (ControlTemplate)Skin["SingleActionSkin"];
+                return;
+            }
             menu.Template = (ControlTemplate)Skin["MenuSkin"];
             StyleItems(menu, menu, pet);
         }
@@ -142,6 +167,7 @@ namespace Xiaohei
             {
                 var item = child as MenuItem;
                 if (item == null) continue;
+                item.FocusVisualStyle = null;
                 item.Template = (ControlTemplate)Skin["ItemSkin"];
                 if (item.HasItems)
                 {
