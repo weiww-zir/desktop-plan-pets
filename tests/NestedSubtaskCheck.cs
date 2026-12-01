@@ -143,7 +143,20 @@ namespace Xiaohei
                 Toggle(planner, "完成任务：发布验证", true);
                 Require(task.Done && task.Steps[1].Done, "Root checkbox did not complete the other branch");
                 var retry = Begin(planner, Leaf);
-                retry.Text = "复查数值";
+                Require(retry.AcceptsReturn, "Nested editor must accept multiline input");
+                var initialHeight = retry.ActualHeight;
+                string[] batch = { "复查数值", "校准", "复查曲线", "校准" };
+                retry.SelectedText = "  复查数值  \r\n\t \r\n校准\n复查曲线\r校准\r\n";
+                planner.RefreshSchedule(Today);
+                planner.UpdateLayout();
+                var batchDraft = retry.Text;
+                var inputBounds = Bounds(retry, planner);
+                var saveBounds = Bounds(Named<Button>(planner, "保存子任务"), planner);
+                var cancelBounds = Bounds(Named<Button>(planner, "取消子任务"), planner);
+                Require(inputBounds.Height > initialHeight && inputBounds.Width > 30 &&
+                    inputBounds.Right <= saveBounds.Left + 1 && saveBounds.Right <= cancelBounds.Left + 1 &&
+                    cancelBounds.Right <= planner.ActualWidth && leaf.Children.Count == 0,
+                    "Multiline editor should preview the batch without saving or overlapping its actions");
                 bool sawError = false;
                 using (File.Open(Path.Combine(dir, "planner.xml"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
                 {
@@ -156,8 +169,11 @@ namespace Xiaohei
                     Click(planner, "保存子任务");
                 }
                 Require(sawError && task.Done && branch.Done && leaf.Done && leaf.Children.Count == 0 &&
-                    Named<TextBox>(planner, "子任务名称").Text == "复查数值", "A failed nested save altered progress or lost its draft");
+                    Named<TextBox>(planner, "子任务名称").Text == batchDraft, "A failed nested save altered progress or lost its draft");
                 Click(planner, "保存子任务");
+                Require(leaf.Children.Select(c => c.Title).SequenceEqual(batch) && leaf.Children.All(c => !c.Done) &&
+                    branch.Children.Count == 1 && task.Steps[1].Children.Count == 0,
+                    "Batch import must trim titles, skip blank lines, and append each sibling exactly once in input order");
                 Require(!task.Done && !branch.Done && !leaf.Done && task.Steps[1].Done,
                     "Adding below a completed leaf must reopen only its ancestor path");
                 Add(planner, "资料分析", "评审方法");
@@ -172,7 +188,7 @@ namespace Xiaohei
                 Click(planner, "每周汇总");
                 CheckLayout(planner, "复查数值");
                 Toggle(planner, "完成子任务：回归测试", true);
-                Require(task.Done && leaf.Children.Single().Done, "Toggling a branch must update its deepest descendant");
+                Require(task.Done && leaf.Children.All(c => c.Done), "Toggling a branch must update its deepest descendants");
                 Add(planner, "复查数值", "核对单位");
                 var parentBox = Named<CheckBox>(planner, "完成子任务：复查数值");
                 var childBox = Named<CheckBox>(planner, "完成子任务：核对单位");
@@ -182,7 +198,10 @@ namespace Xiaohei
                 planner.Close();
                 var reloaded = new Store(dir, () => Today);
                 var savedTask = reloaded.Tasks.Single(t => t.Id == "day");
-                var deepest = savedTask.Steps[0].Children.Single().Children.Single().Children.Single().Children.Single();
+                var savedBatch = savedTask.Steps[0].Children.Single().Children.Single().Children;
+                Require(savedBatch.Select(c => c.Title).SequenceEqual(batch) && savedBatch.Skip(1).All(c => c.Done),
+                    "Reload changed the order, duplicates or checkboxes of the batch");
+                var deepest = savedBatch.First().Children.Single();
                 Require(deepest.Title == "核对单位" && !deepest.Done && !savedTask.Done && savedTask.Steps[1].Done,
                     "Weekly additions or check states did not survive reload");
                 Require(reloaded.Tasks.Single(t => t.IsLongTerm).Steps.Single().Children.Single().Title == "评审方法",

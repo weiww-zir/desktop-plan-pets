@@ -39,20 +39,25 @@ namespace Xiaohei
                     BorderThickness = new Thickness(path.Length == 0 ? 1 : 0), BorderBrush = TodayRing,
                     Background = path.Length == 0 ? Paper : Header };
                 var cancel = Button("取消", CancelStep, Brushes.Transparent, Muted);
+                cancel.VerticalAlignment = VerticalAlignment.Center;
                 AutomationProperties.SetName(cancel, "取消子任务");
                 DockPanel.SetDock(cancel, Dock.Right);
                 layout.Children.Add(cancel);
                 var save = Button("保存", delegate { if (FinishStep(false)) Render(false); }, Leaf, Brushes.White);
+                save.VerticalAlignment = VerticalAlignment.Center;
                 AutomationProperties.SetName(save, "保存子任务");
                 DockPanel.SetDock(save, Dock.Right);
                 layout.Children.Add(save);
                 var input = new Grid { Margin = new Thickness(0, 0, 4, 0) };
                 stepTitle = new TextBox { Template = InputSkin, Background = Brushes.Transparent,
+                    AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxLines = 5,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
                     BorderThickness = new Thickness(0), FocusVisualStyle = null,
                     Padding = new Thickness(6, 3, 6, 3), FontSize = BodySize, VerticalContentAlignment = VerticalAlignment.Center };
                 AutomationProperties.SetName(stepTitle, "子任务名称");
+                AutomationProperties.SetHelpText(stepTitle, "每行一项，可以粘贴多行。Shift+回车换行，回车保存。");
                 input.Children.Add(stepTitle);
-                var hint = Label("输入子任务名称", BodySize, Muted);
+                var hint = Label("每行一项", BodySize, Muted);
                 hint.IsHitTestVisible = false;
                 hint.Margin = new Thickness(7, 0, 0, 0);
                 input.Children.Add(hint);
@@ -68,9 +73,9 @@ namespace Xiaohei
                 TrackDraftInput(stepRow);
                 stepTitle.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
                 {
-                    if (e.Key != Key.Enter || draftComposing || e.IsRepeat) return;
+                    if (e.Key != Key.Enter || draftComposing || Keyboard.Modifiers == ModifierKeys.Shift) return;
                     e.Handled = true;
-                    if (FinishStep(false)) Render(false);
+                    if (!e.IsRepeat && FinishStep(false)) Render(false);
                 };
                 Render(false);
             }
