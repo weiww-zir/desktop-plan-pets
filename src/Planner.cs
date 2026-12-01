@@ -56,11 +56,13 @@ namespace Xiaohei
             "<Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='tile' Property='BorderBrush' Value='#267647'/></Trigger>" +
             "<Trigger Property='IsPressed' Value='True'><Setter TargetName='tile' Property='Opacity' Value='.75'/></Trigger>" +
             "</ControlTemplate.Triggers></ControlTemplate>");
+        private static readonly double[] TaskCheckSizes = { 18, 15, 13, 12, 11 };
         private static readonly ControlTemplate CheckSkin = (ControlTemplate)XamlReader.Parse(
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='CheckBox'>" +
             "<StackPanel Orientation='Horizontal' Background='Transparent'><Grid Width='27' Height='28'><Border x:Name='halo' Width='25' Height='25' CornerRadius='9' Background='Transparent'/>" +
-            "<Border x:Name='box' Width='18' Height='18' CornerRadius='6' Background='#FCFDF9' BorderBrush='#72907D' BorderThickness='1.5'/>" +
-            "<Path x:Name='tick' Data='M 1,5 L 4,8 L 10,1' Stroke='White' StrokeThickness='2' StrokeLineJoin='Round' StrokeStartLineCap='Round' StrokeEndLineCap='Round' HorizontalAlignment='Center' VerticalAlignment='Center' Visibility='Hidden'/></Grid><ContentPresenter VerticalAlignment='Center'/></StackPanel>" +
+            "<Border Width='18' Height='18' Padding='{TemplateBinding Padding}' UseLayoutRounding='False'><Viewbox><Grid Width='18' Height='18'>" +
+            "<Border x:Name='box' CornerRadius='6' Background='#FCFDF9' BorderBrush='#72907D' BorderThickness='1.5'/>" +
+            "<Path x:Name='tick' Data='M 1,5 L 4,8 L 10,1' Stroke='White' StrokeThickness='2' StrokeLineJoin='Round' StrokeStartLineCap='Round' StrokeEndLineCap='Round' HorizontalAlignment='Center' VerticalAlignment='Center' Visibility='Hidden'/></Grid></Viewbox></Border></Grid><ContentPresenter VerticalAlignment='Center'/></StackPanel>" +
             "<ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='halo' Property='Background' Value='#E1E9DE'/><Setter TargetName='box' Property='BorderBrush' Value='#365D45'/><Setter TargetName='box' Property='Background' Value='#E5EDE1'/></Trigger>" +
             "<Trigger Property='IsChecked' Value='True'><Setter TargetName='box' Property='Background' Value='#365D45'/><Setter TargetName='box' Property='BorderBrush' Value='#365D45'/><Setter TargetName='tick' Property='Visibility' Value='Visible'/></Trigger>" +
             "<Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='halo' Property='Background' Value='#CBD9C8'/></Trigger></ControlTemplate.Triggers></ControlTemplate>");
@@ -868,7 +870,9 @@ namespace Xiaohei
         private CheckBox TaskCheck(TaskItem task, PlanStep[] path, DateTime displayDay)
         {
             var step = path.LastOrDefault();
+            double glyphSize = TaskCheckSizes[Math.Min(path.Length, TaskCheckSizes.Length - 1)];
             var check = new CheckBox { IsChecked = step == null ? task.Done : step.Done, Template = CheckSkin, FocusVisualStyle = null,
+                Padding = new Thickness((TaskCheckSizes[0] - glyphSize) / 2),
                 Margin = new Thickness(0, 0, 3, 0), VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
             AutomationProperties.SetName(check, step == null ? "完成任务：" + task.Title : "完成子任务：" + step.Title);
             check.Click += delegate
@@ -1071,7 +1075,7 @@ namespace Xiaohei
             if (existing != null && !existing.IsLongTerm)
             {
                 conversion = new CheckBox { Content = "转为长期任务", Template = CheckSkin, FocusVisualStyle = null, Foreground = Leaf, FontSize = ControlSize,
-                    VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
+                    Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
                 AutomationProperties.SetName(conversion, "转为长期任务");
                 DockPanel.SetDock(conversion, Dock.Right);
                 contextRow.Children.Add(conversion);

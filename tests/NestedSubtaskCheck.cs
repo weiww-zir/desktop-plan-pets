@@ -47,15 +47,39 @@ namespace Xiaohei
             planner.UpdateLayout();
         }
 
-        private static TextBox Begin(Planner planner, string parent)
+        private static TextBox Begin(Planner planner, string parent, string focusedMenuPreview = null)
         {
             var trigger = Named<Button>(planner, "子任务操作：" + parent);
             trigger.BringIntoView();
             planner.UpdateLayout();
             trigger.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Require(trigger.ContextMenu.IsOpen, "Step menu did not open for " + parent);
-            trigger.ContextMenu.Items.OfType<MenuItem>().Single(i => (string)i.Header == "添加子任务")
-                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var command = trigger.ContextMenu.Items.OfType<MenuItem>().Single();
+            Require((string)command.Header == "添加子任务", "Unexpected subtask menu command");
+            if (focusedMenuPreview != null)
+            {
+                var menu = trigger.ContextMenu;
+                menu.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(delegate {}));
+                Require(command.Focus() && command.IsKeyboardFocused, "Could not focus the add-subtask command");
+                menu.UpdateLayout();
+                var surface = (Border)menu.Template.FindName("MenuSurface", menu);
+                var row = (Border)command.Template.FindName("Row", command);
+                var outlined = Find<Border>(menu).Where(b => b.BorderThickness != new Thickness(0) &&
+                    b.BorderBrush != null && b.BorderBrush.Opacity > 0).ToList();
+                Require(outlined.Count == 1 && outlined[0] == surface && command.FocusVisualStyle == null,
+                    "Only the menu surface should have a visible outline, including during keyboard focus");
+                var fill = row.Background as SolidColorBrush;
+                Require(fill != null && fill.Color.G < ((SolidColorBrush)surface.Background).Color.G,
+                    "Keyboard focus should darken the menu item background");
+                var header = Find<ContentPresenter>(row).Single();
+                var text = new FormattedText((string)command.Header, command.Language.GetSpecificCulture(),
+                    command.FlowDirection, new Typeface(command.FontFamily, command.FontStyle, command.FontWeight,
+                    command.FontStretch), command.FontSize, command.Foreground, VisualTreeHelper.GetDpi(command).PixelsPerDip);
+                Require(header.ActualWidth >= text.Width - 1 && header.ActualHeight >= text.Height - 1,
+                    "The full add-subtask label must fit inside the menu");
+                SavePreview(menu, focusedMenuPreview);
+            }
+            command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             planner.UpdateLayout();
             Require(planner.OwnedWindows.Count == 0, "Nested draft must stay inline");
             return Named<TextBox>(planner, "子任务名称");
@@ -80,19 +104,46 @@ namespace Xiaohei
             return new Rect(control.TranslatePoint(new Point(), planner), control.RenderSize);
         }
 
-        private static void CheckLayout(Planner planner, string title)
+        private static void CheckLayout(Planner planner, string title, bool root = false)
         {
-            var check = Bounds(Named<CheckBox>(planner, "完成子任务：" + title), planner);
+            var check = Bounds(Named<CheckBox>(planner, (root ? "完成任务：" : "完成子任务：") + title), planner);
             var label = Bounds(Find<TextBlock>(planner).Single(x => x.Text == title), planner);
-            var more = Bounds(Named<Button>(planner, "子任务操作：" + title), planner);
+            var more = Bounds(Named<Button>(planner, (root ? "任务操作：" : "子任务操作：") + title), planner);
             Require(check.Right <= label.Left + 1 && label.Width > 30 && label.Right <= more.Left + 1 &&
                 more.Right <= planner.ActualWidth && Math.Abs(label.Top + label.Height / 2 - more.Top - more.Height / 2) < 3,
                 "Overlapping or misaligned step controls in a 300 DIP window: " + title);
         }
 
-        private static void SavePreview(Planner planner, string path)
+        private static Rect GlyphBounds(CheckBox check, string partName)
         {
-            var page = (FrameworkElement)planner.Content;
+            var part = (FrameworkElement)check.Template.FindName(partName, check);
+            Require(part.IsVisible, "Checked glyph is hidden: " + partName);
+            return part.TransformToAncestor(check).TransformBounds(new Rect(part.RenderSize));
+        }
+
+        private static void CheckDepthSizes(Planner planner)
+        {
+            string[] titles = { "发布验证", "回归测试", "检查接口", Leaf, "复查数值", "核对单位" };
+            double[] sizes = { 18, 15, 13, 12, 11, 11 };
+            double previousTick = 0;
+            for (int depth = 0; depth < titles.Length; depth++)
+            {
+                var check = Named<CheckBox>(planner, (depth == 0 ? "完成任务：" : "完成子任务：") + titles[depth]);
+                var box = GlyphBounds(check, "box");
+                var tick = GlyphBounds(check, "tick");
+                Require(Math.Abs(box.Width - sizes[depth]) < 0.1 && Math.Abs(box.Height - sizes[depth]) < 0.1 &&
+                    box.Contains(tick) && tick.Width >= 5 && (depth == 0 || (depth < 5 ? tick.Width < previousTick :
+                    Math.Abs(tick.Width - previousTick) < 0.1)), "Incorrect box or checkmark size at depth " + depth);
+                Require(check.ActualWidth >= 26.5 && check.ActualHeight >= 27.5 &&
+                    check.InputHitTest(new Point(1, 1)) != null && check.InputHitTest(new Point(26, 27)) != null,
+                    "Shrinking the glyph reduced its click target at depth " + depth + ": " + check.RenderSize);
+                CheckLayout(planner, titles[depth], depth == 0);
+                previousTick = tick.Width;
+            }
+        }
+
+        private static void SavePreview(FrameworkElement page, string path)
+        {
             var bitmap = new RenderTargetBitmap((int)Math.Ceiling(page.ActualWidth * 1.5),
                 (int)Math.Ceiling(page.ActualHeight * 1.5), 144, 144, PixelFormats.Pbgra32);
             bitmap.Render(page);
@@ -116,7 +167,7 @@ namespace Xiaohei
                 var planner = new Planner(store) { Width = 300, Height = 600, ShowInTaskbar = false };
                 planner.Show(); planner.UpdateLayout();
 
-                var draft = Begin(planner, "回归测试");
+                var draft = Begin(planner, "回归测试", args.Length > 1 ? args[1] : null);
                 var first = Named<CheckBox>(planner, "完成子任务：回归测试");
                 var sibling = Named<CheckBox>(planner, "完成子任务：验收");
                 Require(Bounds(first, planner).Bottom <= Bounds(draft, planner).Top + 1 &&
@@ -181,7 +232,7 @@ namespace Xiaohei
                 {
                     planner.Width = 356;
                     planner.UpdateLayout();
-                    SavePreview(planner, args[0]);
+                    SavePreview((FrameworkElement)planner.Content, args[0]);
                     planner.Width = 300;
                     planner.UpdateLayout();
                 }
@@ -194,7 +245,9 @@ namespace Xiaohei
                 var childBox = Named<CheckBox>(planner, "完成子任务：核对单位");
                 Require(Bounds(childBox, planner).Left > Bounds(parentBox, planner).Left,
                     "The fifth-level subtask must still be distinguishable from its parent");
-                CheckLayout(planner, "核对单位");
+                Toggle(planner, "完成子任务：核对单位", true);
+                CheckDepthSizes(planner);
+                Toggle(planner, "完成子任务：核对单位", false);
                 planner.Close();
                 var reloaded = new Store(dir, () => Today);
                 var savedTask = reloaded.Tasks.Single(t => t.Id == "day");
