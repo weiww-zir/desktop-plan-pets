@@ -10,8 +10,18 @@ namespace Xiaohei
 {
     internal sealed class PlanStep
     {
+        internal PlanStep() { Children = new List<PlanStep>(); }
+
         public string Title { get; set; }
         public bool Done { get; set; }
+        public List<PlanStep> Children { get; private set; }
+
+        internal IEnumerable<PlanStep> SelfAndDescendants()
+        {
+            yield return this;
+            foreach (var child in Children)
+                foreach (var step in child.SelfAndDescendants()) yield return step;
+        }
     }
 
     internal struct TaskSchedule
@@ -47,6 +57,11 @@ namespace Xiaohei
         }
         public bool Done { get; set; }
 
+        internal IEnumerable<PlanStep> AllSteps()
+        {
+            return Steps.SelectMany(step => step.SelfAndDescendants());
+        }
+
         internal void SetPlan(string text)
         {
             var titles = (text ?? "").Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None)
@@ -71,6 +86,7 @@ namespace Xiaohei
                 // the same slot is a rename. Never borrow a moved line's flag.
                 bool renamed = titles.Count == Steps.Count && !matched.Contains(Steps[i]);
                 next[i] = new PlanStep { Title = titles[i], Done = renamed && Steps[i].Done };
+                if (renamed) next[i].Children.AddRange(Steps[i].Children);
             }
             Steps.Clear();
             Steps.AddRange(next);
@@ -192,7 +208,8 @@ namespace Xiaohei
                 if (root == null || root.Name != "Planner" || root.Attribute("version") == null)
                     throw new FormatException();
                 string version = (string)root.Attribute("version");
-                if (version != "1" && version != "2" && version != "3" && version != "4")
+                bool nestedFormat = version == "6";
+                if (version != "1" && version != "2" && version != "3" && version != "4" && !nestedFormat)
                     throw new NotSupportedException("计划文件来自其他版本，请使用相应版本打开。" + Environment.NewLine + source);
                 var tasks = root.Element("Tasks");
                 var weekly = root.Element("Weeks");
@@ -202,7 +219,7 @@ namespace Xiaohei
                 var lastWrite = File.GetLastWriteTime(source);
                 foreach (var element in tasks.Elements())
                 {
-                    bool longTerm = version == "4" && element.Name == "LongTermTask";
+                    bool longTerm = (version == "4" || nestedFormat) && element.Name == "LongTermTask";
                     var item = new TaskItem {
                         Id = (string)element.Attribute("id"), IsLongTerm = longTerm,
                         Day = longTerm ? null : (string)element.Attribute("day"),
@@ -215,7 +232,7 @@ namespace Xiaohei
                         || !Boolean.TryParse((string)element.Attribute("done"), out done))
                         throw new FormatException();
                     item.PreviouslyDone = item.Done = done;
-                    if (!longTerm && (version == "3" || version == "4"))
+                    if (!longTerm && (version == "3" || version == "4" || nestedFormat))
                     {
                         string reviewed = (string)element.Attribute("reviewedFriday");
                         string carried = (string)element.Attribute("carriedFrom");
@@ -245,15 +262,7 @@ namespace Xiaohei
                     {
                         var steps = element.Element("Steps");
                         if (steps == null) throw new FormatException();
-                        foreach (var step in steps.Elements())
-                        {
-                            bool completed;
-                            if (step.Name != "Step" || step.HasElements || String.IsNullOrWhiteSpace(step.Value)
-                                || step.Value.IndexOfAny(new[] { '\r', '\n' }) >= 0
-                                || !Boolean.TryParse((string)step.Attribute("done"), out completed))
-                                throw new FormatException();
-                            item.Steps.Add(new PlanStep { Title = step.Value, Done = completed });
-                        }
+                        foreach (var step in steps.Elements()) item.Steps.Add(ReadStep(step, nestedFormat));
                     }
                     items.Add(item);
                 }
@@ -290,6 +299,21 @@ namespace Xiaohei
             }
             catch (XmlException ex) { throw InvalidFile(source, ex); }
             catch (FormatException ex) { throw InvalidFile(source, ex); }
+        }
+
+        private static PlanStep ReadStep(XElement element, bool nestedFormat)
+        {
+            string title = nestedFormat ? (string)element.Attribute("title") : element.Value;
+            bool done;
+            if (element.Name != "Step" || String.IsNullOrWhiteSpace(title) || title.IndexOfAny(new[] { '\r', '\n' }) >= 0
+                || !Boolean.TryParse((string)element.Attribute("done"), out done)
+                || (!nestedFormat && element.HasElements)
+                || (nestedFormat && element.Nodes().OfType<XText>().Any(text => !String.IsNullOrWhiteSpace(text.Value))))
+                throw new FormatException();
+
+            var step = new PlanStep { Title = title, Done = done };
+            foreach (var child in element.Elements()) step.Children.Add(ReadStep(child, nestedFormat));
+            return step;
         }
 
         private static bool ParseDate(string value, out DateTime day)
@@ -385,9 +409,23 @@ namespace Xiaohei
             finally { saving = false; }
         }
 
+        private static XElement WriteStep(PlanStep step, bool nestedFormat)
+        {
+            var element = new XElement("Step", new XAttribute("done", step.Done));
+            if (nestedFormat)
+            {
+                element.Add(new XAttribute("title", step.Title));
+                foreach (var child in step.Children) element.Add(WriteStep(child, nestedFormat));
+            }
+            else element.Add(step.Title);
+            return element;
+        }
+
         private void WriteFile(List<TaskSchedule> states)
         {
+            bool nestedFormat = Tasks.Any(item => item.Steps.Any(step => step.Children.Count > 0));
             string version = Tasks.Any(item => item.IsLongTerm) ? "4" : "3";
+            if (nestedFormat) version = "6";
             var root = new XElement("Planner", new XAttribute("version", version),
                 new XElement("Size", new XAttribute("petWidth", PetWidth),
                     new XAttribute("hideKeyLabels", HideKeyLabels),
@@ -401,8 +439,8 @@ namespace Xiaohei
                         new XAttribute("alert", states[i].Alert),
                         states[i].CarriedFrom == null ? null : new XAttribute("carriedFrom", states[i].CarriedFrom)
                     },
-                    new XElement("Title", item.Title), new XElement("Steps", item.Steps.Select(step =>
-                        new XElement("Step", new XAttribute("done", step.Done), step.Title)))))),
+                    new XElement("Title", item.Title),
+                    new XElement("Steps", item.Steps.Select(step => WriteStep(step, nestedFormat)))))),
                 new XElement("Weeks", weeks.Select(note => new XElement("Week",
                     new XAttribute("monday", note.Key), note.Value))));
             if (!Double.IsNaN(PetLeft) && !Double.IsNaN(PetTop) && !Double.IsInfinity(PetLeft) && !Double.IsInfinity(PetTop))
