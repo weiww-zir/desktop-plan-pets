@@ -767,6 +767,15 @@ namespace Xiaohei
             {
                 addCommand("编辑", delegate { EditTask(task); });
                 addCommand("删除", delegate { if (DeleteTask(this, task)) Render(false); });
+            }
+            else
+            {
+                addCommand("编辑", delegate { EditStep(task, path); });
+                addCommand("删除", delegate { DeleteStep(task, path); });
+            }
+            addCommand("转为子任务", delegate { ChooseTaskParent(task, path); });
+            if (path.Length == 0)
+            {
                 addCommand("转长期", delegate
                 {
                     if (stepParent == task && !FinishStep(true)) return;
@@ -775,11 +784,7 @@ namespace Xiaohei
                     Render(false);
                 }).IsEnabled = !task.IsLongTerm;
             }
-            else
-            {
-                addCommand("删除", delegate { DeleteStep(task, path); });
-            }
-            PetMenu.ApplySurface(menu, Owner ?? this, compact: path.Length > 0);
+            PetMenu.ApplySurface(menu, Owner ?? this);
             menu.Closed += delegate
             {
                 Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(delegate
@@ -1045,6 +1050,19 @@ namespace Xiaohei
                 }, task);
         }
 
+        private void EditStep(TaskItem task, PlanStep[] path)
+        {
+            var step = path.Last();
+            string parent = path.Length == 1 ? task.Title : path[path.Length - 2].Title;
+            Editor("编辑子任务", "上级任务：" + parent, step.Title, null,
+                delegate(Window dialog, string name, string unusedBody, bool unusedConversion)
+                {
+                    string previous = step.Title;
+                    step.Title = name;
+                    return Persist(dialog, delegate { step.Title = previous; });
+                }, null);
+        }
+
         private void EditWeek()
         {
             var monday = Monday(selected);
@@ -1087,12 +1105,14 @@ namespace Xiaohei
             return basePanel;
         }
 
-        private void Editor(string caption, string date, string name, string originalBody,
+        private void Editor(string caption, string context, string name, string originalBody,
             Func<Window, string, string, bool, bool> save, TaskItem existing)
         {
             bool taskMode = name != null;
+            bool titleOnly = originalBody == null;
+            double height = titleOnly ? 200 : (taskMode ? 312 : 260);
             var editor = new Window { Title = caption, Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Width = Math.Min(332, ActualWidth), Height = Math.Min(taskMode ? 312 : 260, ActualHeight),
+                Width = Math.Min(332, ActualWidth), Height = Math.Min(height, ActualHeight),
                 WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
                 ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, FontFamily = FontFamily };
             var basePanel = DialogPanel(editor, "关闭编辑窗口");
@@ -1114,32 +1134,45 @@ namespace Xiaohei
                 DockPanel.SetDock(conversion, Dock.Right);
                 contextRow.Children.Add(conversion);
             }
-            contextRow.Children.Add(Label(date, BodySize, Leaf));
+            var contextLabel = Label(context, BodySize, Leaf);
+            if (titleOnly)
+            {
+                contextLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+                TaskDetails(contextLabel, contextLabel);
+            }
+            contextRow.Children.Add(contextLabel);
             fields.Children.Add(contextRow);
             var titleBox = new TextBox { Template = InputSkin, Text = name ?? "", Background = Paper,
                 FontSize = BodySize, Padding = new Thickness(6), BorderBrush = TodayRing };
             if (taskMode)
             {
-                Field(fields, "任务名称", titleBox);
+                Field(fields, titleOnly ? "子任务名称" : "任务名称", titleBox);
             }
-            var bodyBox = new TextBox { Template = InputSkin, Text = originalBody, Background = taskMode ? Paper : Header,
+            var bodyBox = new TextBox { Template = InputSkin, Text = originalBody ?? "", Background = taskMode ? Paper : Header,
                 AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontSize = BodySize, Height = taskMode ? 92 : 106,
                 Padding = new Thickness(taskMode ? 5 : 8), BorderBrush = taskMode ? TodayRing : Line,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, FocusVisualStyle = null };
-            Field(fields, taskMode ? "子任务（每行一项）" : "本周计划", bodyBox);
+            if (!titleOnly) Field(fields, taskMode ? "子任务（每行一项）" : "本周计划", bodyBox);
             var hint = Label("", MetaSize, Paint("#9B4036"));
             fields.Children.Add(hint);
             bool accepted = false;
             Action commit = delegate
             {
-                if (taskMode && String.IsNullOrWhiteSpace(titleBox.Text))
+                string title = titleBox.Text.Trim();
+                if (taskMode && title.Length == 0)
                 {
                     hint.Text = "先写下任务名称。";
                     titleBox.Focus();
                     return;
                 }
+                if (titleOnly && title.IndexOfAny(new[] { '\r', '\n' }) >= 0)
+                {
+                    hint.Text = "子任务名称请写在一行内。";
+                    titleBox.Focus();
+                    return;
+                }
                 string body = bodyBox.Text == originalBody ? originalBody : bodyBox.Text.Trim();
-                if (!save(editor, titleBox.Text.Trim(), body, conversion != null && conversion.IsChecked == true)) return;
+                if (!save(editor, title, body, conversion != null && conversion.IsChecked == true)) return;
                 accepted = true;
                 editor.Close();
             };
@@ -1177,7 +1210,7 @@ namespace Xiaohei
             editor.Closing += delegate(object sender, CancelEventArgs e)
             {
                 bool converted = conversion != null && conversion.IsChecked == true;
-                if (!accepted && (titleBox.Text != (name ?? "") || bodyBox.Text != originalBody || converted))
+                if (!accepted && (titleBox.Text != (name ?? "") || bodyBox.Text != (originalBody ?? "") || converted))
                     e.Cancel = !ShowPlannerPrompt(editor, caption, "放弃未保存的修改？", MessageBoxButton.YesNo);
             };
             var pet = Owner as DesktopPet;

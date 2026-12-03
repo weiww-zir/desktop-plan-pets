@@ -64,7 +64,7 @@ namespace Xiaohei
             Require(menu.IsOpen && menu.IsVisible && planner.IsVisible && menu.PlacementTarget == trigger &&
                 PresentationSource.FromVisual(menu) is HwndSource, "Task menu did not open over the live planner");
             Require(menu.Items.Cast<MenuItem>().Select(i => (string)i.Header)
-                .SequenceEqual(new[] { "添加子任务", "编辑", "删除", "转长期" }), "Unexpected task commands");
+                .SequenceEqual(new[] { "添加子任务", "编辑", "删除", "转为子任务", "转长期" }), "Unexpected task commands");
             CheckPopupSurface(menu.Template.FindName("MenuSurface", menu) as Border, "Task menu");
             return menu;
         }

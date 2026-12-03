@@ -33,13 +33,13 @@ namespace Xiaohei
             }
         }
 
-        private static T Named<T>(Planner planner, string name) where T : FrameworkElement
+        private static T Named<T>(Window planner, string name) where T : FrameworkElement
         {
             return Find<T>(planner).Single(x => AutomationProperties.GetName(x) == name ||
                 (x is ContentControl && (x as ContentControl).Content as string == name));
         }
 
-        private static void Click(Planner planner, string name)
+        private static void Click(Window planner, string name)
         {
             var button = Named<Button>(planner, name);
             Require(button.IsEnabled, "Button is disabled: " + name);
@@ -56,7 +56,7 @@ namespace Xiaohei
             trigger.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             var menu = trigger.ContextMenu;
             Require(menu.IsOpen && menu.Items.Cast<MenuItem>().Select(i => (string)i.Header)
-                .SequenceEqual(new[] { "添加子任务", "删除" }), "Wrong subtask menu for " + title);
+                .SequenceEqual(new[] { "添加子任务", "编辑", "删除", "转为子任务" }), "Wrong subtask menu for " + title);
             return menu;
         }
 
@@ -70,37 +70,28 @@ namespace Xiaohei
                 if (focusedMenuPreview != null)
                     Require(command.Focus() && command.IsKeyboardFocused, "Could not focus the add-subtask command");
                 menu.UpdateLayout();
-                var row = (Border)command.Template.FindName("Row", command);
-                Require(command.FocusVisualStyle == null && !Find<Border>(menu).Any(b =>
-                    b.BorderThickness != new Thickness(0) && b.BorderBrush != null && b.BorderBrush.Opacity > 0),
-                    "Compact subtask commands should have no outer or focus outline");
-                var origin = row.TranslatePoint(new Point(), menu);
-                var remove = (MenuItem)menu.Items[1];
-                var removeRow = (Border)remove.Template.FindName("Row", remove);
-                var removeOrigin = removeRow.TranslatePoint(new Point(), menu);
-                Require(Math.Abs(origin.X) < 1 && Math.Abs(origin.Y) < 1 &&
-                    Math.Abs(menu.ActualWidth - row.ActualWidth) < 1 && Math.Abs(removeOrigin.X) < 1 &&
-                    Math.Abs(removeOrigin.Y - row.ActualHeight) < 1 &&
-                    Math.Abs(menu.ActualHeight - removeOrigin.Y - removeRow.ActualHeight) < 1,
-                    "Both rounded commands should fit in the menu without overlaps or an outer margin");
-                var idle = new MenuItem { Template = command.Template, Header = command.Header };
-                idle.ApplyTemplate();
-                var idleRow = (Border)idle.Template.FindName("Row", idle);
-                var idleFill = idleRow.Background as SolidColorBrush;
-                Require(row.CornerRadius.TopLeft > 0 && idleFill != null && idleFill.Color.A == 255,
-                    "The idle action row should have an opaque rounded background");
-                var header = Find<ContentPresenter>(row).Single();
-                var text = new FormattedText((string)command.Header, command.Language.GetSpecificCulture(),
-                    command.FlowDirection, new Typeface(command.FontFamily, command.FontStyle, command.FontWeight,
-                    command.FontStretch), command.FontSize, command.Foreground, VisualTreeHelper.GetDpi(command).PixelsPerDip);
-                Require(header.ActualWidth >= text.Width - 1 && header.ActualHeight >= text.Height - 1,
-                    "The full add-subtask label must fit inside the menu");
-                Require(Math.Abs(row.ActualWidth - text.Width - row.Padding.Left - row.Padding.Right) < 2,
-                    "Compact menu width should follow its longest label and padding");
+                var surface = (Border)menu.Template.FindName("MenuSurface", menu);
+                Require(surface != null && surface.CornerRadius.TopLeft > 0 && surface.BorderThickness.Top > 0 &&
+                    surface.Background == PetMenu.PopupFill, "All actions should share one rounded menu surface");
+                double previousBottom = 0;
+                foreach (MenuItem item in menu.Items)
+                {
+                    var row = (Border)item.Template.FindName("Row", item);
+                    var header = Find<ContentPresenter>(row).Single();
+                    header.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    double top = row.TranslatePoint(new Point(), menu).Y;
+                    Require(item.FocusVisualStyle == null && row.BorderThickness == new Thickness(0) &&
+                        top >= previousBottom - 1 && top + row.ActualHeight <= menu.ActualHeight + 1 &&
+                        header.ActualWidth >= header.DesiredSize.Width - 1 && header.ActualHeight >= header.DesiredSize.Height - 1,
+                        "Menu action overlaps or clips its title: " + item.Header);
+                    previousBottom = top + row.ActualHeight;
+                }
                 if (focusedMenuPreview != null)
                 {
+                    var row = (Border)command.Template.FindName("Row", command);
                     var fill = row.Background as SolidColorBrush;
-                    Require(fill != null && fill.Color.G < idleFill.Color.G, "Keyboard focus should darken the action row");
+                    Require(fill != null && fill.Color.G < ((SolidColorBrush)surface.Background).Color.G,
+                        "Keyboard focus should darken the action row");
                     SavePreview(menu, focusedMenuPreview);
                 }
             }
@@ -120,7 +111,7 @@ namespace Xiaohei
             int occurrence = 0, bool expectSaveError = false)
         {
             var menu = OpenStepMenu(planner, title, occurrence);
-            var command = (MenuItem)menu.Items[1];
+            var command = menu.Items.Cast<MenuItem>().Single(i => (string)i.Header == "删除");
             bool sawPrompt = false, sawSaveError = false;
             planner.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate
             {
@@ -148,6 +139,63 @@ namespace Xiaohei
             box.IsChecked = done;
             box.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             planner.UpdateLayout();
+        }
+
+        private static void DialogCommand(Planner planner, ContextMenu menu, string command, string caption,
+            Action<Window> interact)
+        {
+            planner.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate
+            {
+                var dialog = planner.OwnedWindows.Cast<Window>().Single(w => w.IsVisible);
+                Require(dialog.Title == caption, "Unexpected dialog for " + command);
+                interact(dialog);
+            }));
+            menu.Items.Cast<MenuItem>().Single(i => (string)i.Header == command)
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            planner.UpdateLayout();
+            Require(!menu.IsOpen && planner.OwnedWindows.Count == 0, command + " did not close its dialog");
+        }
+
+        private static void CheckEditAndMove(Planner planner, Store store, TaskItem task, string dir)
+        {
+            var branch = task.Steps[0];
+            var originalChildren = branch.Children.ToArray();
+            bool originalDone = branch.Done;
+            DialogCommand(planner, OpenStepMenu(planner, branch.Title), "编辑", "编辑子任务", dialog =>
+            {
+                var name = Named<TextBox>(dialog, "子任务名称");
+                Require(name.Text == branch.Title && Find<TextBox>(dialog).Count() == 1, "Wrong subtask edit fields");
+                name.Text = "接口回归";
+                Click(dialog, "保存");
+            });
+            Require(branch.Title == "接口回归" && branch.Done == originalDone &&
+                branch.Children.SequenceEqual(originalChildren), "Edit must preserve progress and descendants");
+            var target = store.Tasks.Single(t => t.IsLongTerm);
+            foreach (bool confirm in new[] { false, true })
+            {
+                DialogCommand(planner, OpenStepMenu(planner, branch.Title), "转为子任务", "转为子任务", dialog =>
+                {
+                    var list = Named<ListBox>(dialog, "选择父任务");
+                    var filter = Named<TextBox>(dialog, "搜索父任务");
+                    var choices = list.Items.Cast<TaskParentChoice>().ToArray();
+                    Require(!choices.Any(c => c.Task == task && (c.Path.Length == 0 || c.Path.Contains(branch))),
+                        "Current parent, moving step or a descendant was offered");
+                    filter.Text = "这里没有匹配的任务";
+                    Require(list.Items.IsEmpty && !Named<Button>(dialog, "移动").IsEnabled, "Empty search allowed a move");
+                    filter.Clear();
+                    Require(list.Items.Cast<TaskParentChoice>().SequenceEqual(choices), "Clearing search lost parent choices");
+                    filter.Text = target.Title;
+                    list.SelectedItem = list.Items.Cast<TaskParentChoice>().Single(c => c.Task == target && c.Path.Length == 0);
+                    Click(dialog, confirm ? "移动" : "取消");
+                });
+                if (!confirm)
+                    Require(task.Steps.Contains(branch) && target.Steps.Count == 0, "Cancel moved the subtask");
+            }
+            var saved = new Store(dir, () => Today);
+            var moved = saved.Tasks.Single(t => t.IsLongTerm).Steps.Single();
+            Require(task.Steps.Count == 1 && target.Steps.Single() == branch && branch.Children.SequenceEqual(originalChildren) &&
+                moved.Title == "接口回归" && moved.Done == originalDone && moved.Children.Single().Title == originalChildren[0].Title,
+                "Move did not preserve the renamed subtree in the new parent's task");
         }
 
         private static Rect Bounds(FrameworkElement control, Planner planner)
@@ -330,7 +378,6 @@ namespace Xiaohei
                 var longParent = store.Tasks.Single(t => t.IsLongTerm).Steps.Single();
                 Require(!longParent.Done && longParent.Children.Count == 0, "Deleting the last child completed its parent");
                 Delete(planner, "资料分析", false, true);
-                planner.Close();
                 var afterDeletion = new Store(dir, () => Today);
                 var remainingDay = afterDeletion.Tasks.Single(t => t.Id == "day");
                 var remainingLong = afterDeletion.Tasks.Single(t => t.IsLongTerm);
@@ -338,7 +385,9 @@ namespace Xiaohei
                     remainingDay.Steps[0].Children.Single().Children.Single().Children.Select(c => c.Title)
                         .SequenceEqual(new[] { "校准", "复查曲线" }) && !remainingLong.Done && remainingLong.Steps.Count == 0,
                     "Deleted branches, sibling progress or empty-parent status did not survive reload");
-                Console.WriteLine("Passed nested day, week, long-term, draft, checkbox, layout, deletion, rollback and reload checks.");
+                CheckEditAndMove(planner, store, task, dir);
+                planner.Close();
+                Console.WriteLine("Passed nested day, week, long-term, draft, checkbox, layout, deletion, editing, move, rollback and reload checks.");
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
