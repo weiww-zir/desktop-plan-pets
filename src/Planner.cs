@@ -762,7 +762,7 @@ namespace Xiaohei
                 menu.Items.Add(item);
                 return item;
             };
-            var addStep = addCommand("添加子任务", delegate { BeginStep(task, path); });
+            addCommand("添加子任务", delegate { BeginStep(task, path); });
             if (path.Length == 0)
             {
                 addCommand("编辑", delegate { EditTask(task); });
@@ -775,7 +775,11 @@ namespace Xiaohei
                     Render(false);
                 }).IsEnabled = !task.IsLongTerm;
             }
-            PetMenu.ApplySurface(menu, Owner ?? this, path.Length == 0 ? null : addStep);
+            else
+            {
+                addCommand("删除", delegate { DeleteStep(task, path); });
+            }
+            PetMenu.ApplySurface(menu, Owner ?? this, compact: path.Length > 0);
             menu.Closed += delegate
             {
                 Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(delegate
@@ -849,6 +853,36 @@ namespace Xiaohei
             if (!Persist(owner, delegate { store.Tasks.Insert(index, task); })) return false;
             if (stepParent == task) ClearStep();
             return true;
+        }
+
+        private void DeleteStep(TaskItem task, PlanStep[] path)
+        {
+            var step = path.Last();
+            bool deletingDraft = stepParent == task && stepPath.Contains(step);
+            string message = step.Children.Count > 0 || deletingDraft
+                ? "删除这项子任务和所有下级子任务？" : "删除这项子任务？";
+            if (!ShowPlannerPrompt(this, "删除子任务", message, MessageBoxButton.YesNo)) return;
+
+            var siblings = path.Length == 1 ? task.Steps : path[path.Length - 2].Children;
+            int index = siblings.IndexOf(step);
+            if (index < 0) return;
+            bool taskWasDone = task.Done;
+            var ancestors = path.Take(path.Length - 1).ToDictionary(parent => parent, parent => parent.Done);
+            siblings.RemoveAt(index);
+            for (int i = path.Length - 2; i >= 0; i--)
+            {
+                var parent = path[i];
+                if (parent.Children.Count > 0) parent.Done = parent.Children.All(child => child.Done);
+            }
+            if (task.Steps.Count > 0) task.Done = task.Steps.All(child => child.Done);
+            if (!Persist(this, delegate
+            {
+                siblings.Insert(index, step);
+                foreach (var item in ancestors) item.Key.Done = item.Value;
+                task.Done = taskWasDone;
+            })) return;
+            if (deletingDraft) ClearStep();
+            Render(false);
         }
 
         private static Button TaskAction(string text, Action act, Brush color)

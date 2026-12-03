@@ -47,18 +47,25 @@ namespace Xiaohei
             planner.UpdateLayout();
         }
 
-        private static TextBox Begin(Planner planner, string parent, bool checkMenu = false, string focusedMenuPreview = null)
+        private static ContextMenu OpenStepMenu(Planner planner, string title, int occurrence = 0)
         {
-            var trigger = Named<Button>(planner, "子任务操作：" + parent);
+            var trigger = Find<Button>(planner).Where(b => AutomationProperties.GetName(b) == "子任务操作：" + title)
+                .ElementAt(occurrence);
             trigger.BringIntoView();
             planner.UpdateLayout();
             trigger.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            Require(trigger.ContextMenu.IsOpen, "Step menu did not open for " + parent);
-            var command = trigger.ContextMenu.Items.OfType<MenuItem>().Single();
-            Require((string)command.Header == "添加子任务", "Unexpected subtask menu command");
+            var menu = trigger.ContextMenu;
+            Require(menu.IsOpen && menu.Items.Cast<MenuItem>().Select(i => (string)i.Header)
+                .SequenceEqual(new[] { "添加子任务", "删除" }), "Wrong subtask menu for " + title);
+            return menu;
+        }
+
+        private static TextBox Begin(Planner planner, string parent, bool checkMenu = false, string focusedMenuPreview = null)
+        {
+            var menu = OpenStepMenu(planner, parent);
+            var command = (MenuItem)menu.Items[0];
             if (checkMenu)
             {
-                var menu = trigger.ContextMenu;
                 menu.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(delegate {}));
                 if (focusedMenuPreview != null)
                     Require(command.Focus() && command.IsKeyboardFocused, "Could not focus the add-subtask command");
@@ -66,11 +73,16 @@ namespace Xiaohei
                 var row = (Border)command.Template.FindName("Row", command);
                 Require(command.FocusVisualStyle == null && !Find<Border>(menu).Any(b =>
                     b.BorderThickness != new Thickness(0) && b.BorderBrush != null && b.BorderBrush.Opacity > 0),
-                    "A single-action menu should have no outline, including during keyboard focus");
+                    "Compact subtask commands should have no outer or focus outline");
                 var origin = row.TranslatePoint(new Point(), menu);
+                var remove = (MenuItem)menu.Items[1];
+                var removeRow = (Border)remove.Template.FindName("Row", remove);
+                var removeOrigin = removeRow.TranslatePoint(new Point(), menu);
                 Require(Math.Abs(origin.X) < 1 && Math.Abs(origin.Y) < 1 &&
-                    Math.Abs(menu.ActualWidth - row.ActualWidth) < 1 && Math.Abs(menu.ActualHeight - row.ActualHeight) < 1,
-                    "The rounded action row should fill the popup without an outer margin");
+                    Math.Abs(menu.ActualWidth - row.ActualWidth) < 1 && Math.Abs(removeOrigin.X) < 1 &&
+                    Math.Abs(removeOrigin.Y - row.ActualHeight) < 1 &&
+                    Math.Abs(menu.ActualHeight - removeOrigin.Y - removeRow.ActualHeight) < 1,
+                    "Both rounded commands should fit in the menu without overlaps or an outer margin");
                 var idle = new MenuItem { Template = command.Template, Header = command.Header };
                 idle.ApplyTemplate();
                 var idleRow = (Border)idle.Template.FindName("Row", idle);
@@ -84,7 +96,7 @@ namespace Xiaohei
                 Require(header.ActualWidth >= text.Width - 1 && header.ActualHeight >= text.Height - 1,
                     "The full add-subtask label must fit inside the menu");
                 Require(Math.Abs(row.ActualWidth - text.Width - row.Padding.Left - row.Padding.Right) < 2,
-                    "A single-action menu should have only its label and horizontal padding");
+                    "Compact menu width should follow its longest label and padding");
                 if (focusedMenuPreview != null)
                 {
                     var fill = row.Background as SolidColorBrush;
@@ -102,6 +114,32 @@ namespace Xiaohei
         {
             Begin(planner, parent).Text = child;
             Click(planner, "保存子任务");
+        }
+
+        private static void Delete(Planner planner, string title, bool hasChildren, bool confirm,
+            int occurrence = 0, bool expectSaveError = false)
+        {
+            var menu = OpenStepMenu(planner, title, occurrence);
+            var command = (MenuItem)menu.Items[1];
+            bool sawPrompt = false, sawSaveError = false;
+            planner.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate
+            {
+                var prompt = planner.OwnedWindows.OfType<Window>().Single();
+                string question = hasChildren ? "删除这项子任务和所有下级子任务？" : "删除这项子任务？";
+                sawPrompt = prompt.Title == "删除子任务" && Find<TextBlock>(prompt).Any(t => t.Text == question);
+                if (expectSaveError)
+                    planner.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate
+                    {
+                        var error = planner.OwnedWindows.OfType<Window>().Single();
+                        sawSaveError = Find<TextBlock>(error).Any(t => t.Text.StartsWith("保存失败"));
+                        error.Close();
+                    }));
+                Find<Button>(prompt).Single(b => AutomationProperties.GetAutomationId(b) ==
+                    (confirm ? "ConfirmYes" : "ConfirmNo")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            }));
+            command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            planner.UpdateLayout();
+            Require(sawPrompt && sawSaveError == expectSaveError && !menu.IsOpen, "Incorrect deletion flow for " + title);
         }
 
         private static void Toggle(Planner planner, string name, bool done)
@@ -261,7 +299,6 @@ namespace Xiaohei
                 Toggle(planner, "完成子任务：核对单位", true);
                 CheckDepthSizes(planner);
                 Toggle(planner, "完成子任务：核对单位", false);
-                planner.Close();
                 var reloaded = new Store(dir, () => Today);
                 var savedTask = reloaded.Tasks.Single(t => t.Id == "day");
                 var savedBatch = savedTask.Steps[0].Children.Single().Children.Single().Children;
@@ -272,7 +309,36 @@ namespace Xiaohei
                     "Weekly additions or check states did not survive reload");
                 Require(reloaded.Tasks.Single(t => t.IsLongTerm).Steps.Single().Children.Single().Title == "评审方法",
                     "Long-term task lost its nested branch after reload");
-                Console.WriteLine("Passed nested day, week, long-term, draft, checkbox, layout and reload checks.");
+
+                var originalChildren = leaf.Children.ToArray();
+                Begin(planner, "核对单位").Text = "未保存的下级草稿";
+                Delete(planner, "复查数值", true, false);
+                Require(leaf.Children.SequenceEqual(originalChildren) && !task.Done &&
+                    Named<TextBox>(planner, "子任务名称").Text == "未保存的下级草稿", "Cancel changed a branch or its draft");
+                using (File.Open(Path.Combine(dir, "planner.xml"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    Delete(planner, "复查数值", true, true, expectSaveError: true);
+                Require(leaf.Children.SequenceEqual(originalChildren) && !leaf.Done && !branch.Done && !task.Done &&
+                    Named<TextBox>(planner, "子任务名称").Text == "未保存的下级草稿", "Failed deletion did not restore order, progress and draft");
+                Delete(planner, "复查数值", true, true);
+                Require(leaf.Children.SequenceEqual(originalChildren.Skip(1)) && leaf.Done && branch.Done && task.Done &&
+                    !Find<TextBox>(planner).Any(b => AutomationProperties.GetName(b) == "子任务名称"),
+                    "Deleting an unfinished branch must clear its draft and complete ancestors when remaining children are done");
+                Delete(planner, "校准", false, true, occurrence: 1);
+                Require(leaf.Children.SequenceEqual(originalChildren.Skip(1).Take(2)), "Wrong same-name sibling was removed");
+                Click(planner, "日历计划");
+                Delete(planner, "评审方法", false, true);
+                var longParent = store.Tasks.Single(t => t.IsLongTerm).Steps.Single();
+                Require(!longParent.Done && longParent.Children.Count == 0, "Deleting the last child completed its parent");
+                Delete(planner, "资料分析", false, true);
+                planner.Close();
+                var afterDeletion = new Store(dir, () => Today);
+                var remainingDay = afterDeletion.Tasks.Single(t => t.Id == "day");
+                var remainingLong = afterDeletion.Tasks.Single(t => t.IsLongTerm);
+                Require(remainingDay.Done && remainingDay.Steps[1].Title == "验收" && remainingDay.Steps[1].Done &&
+                    remainingDay.Steps[0].Children.Single().Children.Single().Children.Select(c => c.Title)
+                        .SequenceEqual(new[] { "校准", "复查曲线" }) && !remainingLong.Done && remainingLong.Steps.Count == 0,
+                    "Deleted branches, sibling progress or empty-parent status did not survive reload");
+                Console.WriteLine("Passed nested day, week, long-term, draft, checkbox, layout, deletion, rollback and reload checks.");
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
