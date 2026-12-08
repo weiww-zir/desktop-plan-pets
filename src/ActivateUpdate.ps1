@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $staged = Get-Item -LiteralPath (Join-Path $PSScriptRoot '小黑手帐-更新.exe')
 $target = Get-Item -LiteralPath (Join-Path $PSScriptRoot '..\outputs\desktop-plan-pets.exe')
-if ($staged.VersionInfo.ProductName -ne '小黑手帐' -or $staged.VersionInfo.FileVersion -ne '1.24.0.0') {
+if ($staged.VersionInfo.ProductName -ne '小黑手帐' -or $staged.VersionInfo.FileVersion -ne '1.24.1.0') {
     throw '未找到已验证的新版桌宠。'
 }
 $instances = @(Get-Process -Name $target.BaseName,'小黑手帐' -ErrorAction SilentlyContinue)

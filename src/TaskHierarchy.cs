@@ -98,8 +98,8 @@ namespace Xiaohei
             var now = store.Now;
             if (!InDisplayedList(store, source, source, sourceDay, weekly, now)) return false;
             if (sourcePath.Length == 0)
-                return source != target && source.Done == target.Done && InDisplayedList(store, target, source, sourceDay, weekly, now);
-            if (source != target || sourcePath.Last() == targetPath.Last() || sourcePath.Last().Done != targetPath.Last().Done)
+                return source != target && source.IsFullyChecked == target.IsFullyChecked && InDisplayedList(store, target, source, sourceDay, weekly, now);
+            if (source != target || sourcePath.Last() == targetPath.Last() || sourcePath.Last().IsFullyChecked != targetPath.Last().IsFullyChecked)
                 return false;
             return sourcePath.Length == 1 || sourcePath[sourcePath.Length - 2] == targetPath[targetPath.Length - 2];
         }
@@ -112,14 +112,14 @@ namespace Xiaohei
             {
                 var siblings = sourcePath.Length == 1 ? source.Steps : sourcePath[sourcePath.Length - 2].Children;
                 var step = sourcePath.Last();
-                return ReorderSiblings(siblings, step, targetPath.Last(), after, item => item.Done == step.Done, persist);
+                return ReorderSiblings(siblings, step, targetPath.Last(), after, item => item.IsFullyChecked == step.IsFullyChecked, persist);
             }
             var now = store.Now;
             bool targetGroup = store.OrderWithAlerts(target);
             bool changeGroup = store.OrderWithAlerts(source) != targetGroup;
             bool? previousGroup = source.ManualAlertOrder;
             return ReorderSiblings(store.Tasks, source, target, after,
-                item => InDisplayedList(store, item, source, sourceDay, weekly, now) && item.Done == source.Done &&
+                item => InDisplayedList(store, item, source, sourceDay, weekly, now) && item.IsFullyChecked == source.IsFullyChecked &&
                     (item == source || store.OrderWithAlerts(item) == targetGroup),
                 rollbackOrder => {
                     if (changeGroup) source.ManualAlertOrder = targetGroup == store.IsAlert(source) ? (bool?)null : targetGroup;

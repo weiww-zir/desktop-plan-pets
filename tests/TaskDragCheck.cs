@@ -149,14 +149,31 @@ namespace Xiaohei
             await ClickCheck(planner, "完成任务：甲任务");
             Require(!parent.Done && AppearsBefore(planner, "甲任务", "逾期任务"),
                 "Unchecking the task failed to restore its unfinished placement");
+            var otherTitle = Title(planner, "乙任务");
             await ClickCheck(planner, "完成子任务：乙步骤");
-            Require(parent.Steps[0].Done && AppearsBefore(planner, "甲步骤", "乙步骤"),
-                "The checked child should move to the end of its own sibling group");
+            Require(parent.Steps[0].Done && !parent.Done && !first.Done &&
+                AppearsBefore(planner, "甲步骤", "乙步骤") && AppearsBefore(planner, "乙步骤", "逾期任务") &&
+                AppearsBefore(planner, "逾期任务", "乙任务"),
+                "Checking one sibling should move it down within its card and preserve the order of the cards");
+            Require(ReferenceEquals(otherTitle, Title(planner, "乙任务")),
+                "Checking part of a card should leave unrelated cards mounted");
+            await ClickCheck(planner, "完成子任务：孙步骤");
+            Require(parent.Done && first.Done && first.Children.Single().Done &&
+                AppearsBefore(planner, "逾期任务", "乙任务") && AppearsBefore(planner, "乙任务", "甲任务") &&
+                AppearsBefore(planner, "甲任务", "乙步骤") && AppearsBefore(planner, "乙步骤", "甲步骤") &&
+                AppearsBefore(planner, "甲步骤", "孙步骤"),
+                "Checking the last leaf should complete its ancestors and move the entire card below unfinished cards");
+            await ClickCheck(planner, "完成子任务：孙步骤");
+            Require(!parent.Done && !first.Done && !first.Children.Single().Done && parent.Steps[0].Done &&
+                AppearsBefore(planner, "甲任务", "甲步骤") && AppearsBefore(planner, "孙步骤", "乙步骤") &&
+                AppearsBefore(planner, "乙步骤", "逾期任务"),
+                "Reopening a leaf should restore the card's unfinished position and keep the completed sibling in its card");
             planner.Close();
             var saved = new Store(folder, () => day);
             var savedParent = saved.Tasks.Single(t => t.Id == "a");
             Require(savedParent.Steps.Select(s => s.Title).SequenceEqual(new[] { "乙步骤", "甲步骤" }) &&
-                savedParent.Steps[0].Done, "Saved step order or check state changed after reopening");
+                !savedParent.Done && savedParent.Steps[0].Done && !savedParent.Steps[1].Done &&
+                !savedParent.Steps[1].Children.Single().Done, "Saved step order or check state changed after reopening");
             for (int i = 0; i < 25; i++)
                 saved.Tasks.Add(new TaskItem { Id = "extra" + i, Title = "滚动测试" + i, Day = redDay });
             var reopened = new Planner(saved) { Topmost = true, Height = 500, Width = 372,
@@ -164,7 +181,8 @@ namespace Xiaohei
             reopened.Show();
             reopened.Activate();
             await Task.Delay(200);
-            Require(AppearsBefore(reopened, "甲任务", "逾期任务") &&
+            Require(AppearsBefore(reopened, "甲任务", "甲步骤") && AppearsBefore(reopened, "甲步骤", "孙步骤") &&
+                AppearsBefore(reopened, "孙步骤", "乙步骤") && AppearsBefore(reopened, "乙步骤", "逾期任务") &&
                 AppearsBefore(reopened, "逾期任务", "乙任务"), "Manual placement did not survive reopening the planner");
             var scroll = Visible<ScrollViewer>(reopened).Single(v => AutomationProperties.GetName(v) == "任务清单");
             Require(scroll.ScrollableHeight > 100 && scroll.VerticalOffset < 1, "Long test list was not initially at the top");
@@ -192,7 +210,7 @@ namespace Xiaohei
                 try
                 {
                     await Exercise(planner, store, folder, day);
-                    Console.WriteLine("Passed native root and nested drags, manual placement above alerts, Escape, clicks, reload and edge scrolling.");
+                    Console.WriteLine("Passed native drag, manual priority, within-card checkbox sorting, whole-card completion, reopening and edge scrolling.");
                     app.Shutdown(0);
                 }
                 catch (Exception problem) { Console.Error.WriteLine(problem); app.Shutdown(1); }

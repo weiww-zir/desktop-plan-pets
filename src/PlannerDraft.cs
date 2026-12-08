@@ -18,7 +18,8 @@ namespace Xiaohei
         private bool draftComposing;
         private TaskItem stepParent;
         private PlanStep[] stepPath;
-        private Border stepCard, stepRow;
+        private TaskCard stepCard;
+        private Border stepRow;
         private TextBox stepTitle;
 
         private bool FinishOpenEditors()

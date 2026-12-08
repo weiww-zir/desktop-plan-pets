@@ -244,7 +244,6 @@ namespace Xiaohei
             AddTab("日历计划", false);
             AddTab("每周汇总", true);
             nextSections.Clear();
-            taskDragRows.Clear();
             if (weekly) DrawWeek(); else DrawDay();
             // An open step's parent can leave this date at midnight. Keep the input with its
             // original task; keeping the element in the tree also preserves any IME composition.
@@ -512,10 +511,10 @@ namespace Xiaohei
         private void DrawDay()
         {
             var now = store.Now;
-            DrawTaskList(store.Tasks.Where(t => t.IsLongTerm).OrderBy(t => t.Done).ToList(), true);
+            DrawTaskList(store.Tasks.Where(t => t.IsLongTerm).OrderBy(t => t.IsFullyChecked).ToList(), true);
             AddSectionDivider();
             DrawTaskList(store.Tasks.Where(t => store.IsOnDay(t, selected, now))
-                .OrderBy(t => t.Done).ThenByDescending(store.OrderWithAlerts).ToList(), false);
+                .OrderBy(t => t.IsFullyChecked).ThenByDescending(store.OrderWithAlerts).ToList(), false);
         }
 
         private void AddSectionDivider()
@@ -570,7 +569,7 @@ namespace Xiaohei
             if (!longTerm) summary.Children.Add(Label(DateLabel(selected), MetaSize, Muted));
             if (tasks.Count > 0)
             {
-                var count = Label("已完成 " + tasks.Count(t => t.Done) + " / " + tasks.Count, MetaSize, Muted);
+                var count = Label("已完成 " + tasks.Count(t => t.IsFullyChecked) + " / " + tasks.Count, MetaSize, Muted);
                 if (!longTerm) count.Margin = new Thickness(10, 0, 0, 0);
                 summary.Children.Add(count);
             }
@@ -599,9 +598,9 @@ namespace Xiaohei
             var now = store.Now;
             var tasks = store.Tasks.Select(t => new { Task = t, Day = store.WeekDisplayDay(t, start, now) })
                 .Where(entry => entry.Day.HasValue)
-                .OrderBy(entry => entry.Task.Done).ThenByDescending(entry => store.OrderWithAlerts(entry.Task))
+                .OrderBy(entry => entry.Task.IsFullyChecked).ThenByDescending(entry => store.OrderWithAlerts(entry.Task))
                 .ThenBy(entry => entry.Day.Value).ToList();
-            int done = tasks.Count(entry => entry.Task.Done);
+            int done = tasks.Count(entry => entry.Task.IsFullyChecked);
             var count = Label("已完成 " + done + " / " + tasks.Count + " 项", BodySize, Leaf);
             nextSections.Add(count);
             nextSections.Add(new ProgressBar { Template = ProgressSkin, Minimum = 0, Maximum = Math.Max(1, tasks.Count), Value = done,
@@ -649,10 +648,27 @@ namespace Xiaohei
 
         private void TaskRow(TaskItem task, DateTime displayDay)
         {
+            bool editingNested = stepParent == task && stepPath.Length > 0;
+            var card = editingNested ? stepCard : null;
+            if (card == null)
+            {
+                card = new TaskCard { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(11),
+                    Margin = new Thickness(0, 2, 0, 3), Background = Paper, Padding = new Thickness(4, 3, 4, 3),
+                    Child = new StackPanel() };
+                if (editingNested) stepCard = card;
+            }
+            FillTaskCard(card, task, displayDay);
+            nextSections.Add(card);
+            if (stepParent == task && !editingNested) nextSections.Add(stepRow);
+        }
+
+        private void FillTaskCard(TaskCard card, TaskItem task, DateTime displayDay)
+        {
+            card.DragRows.Clear();
             var rows = new List<UIElement>();
             var rootPath = new PlanStep[0];
             var row = new DockPanel();
-            var mainCheck = TaskCheck(task, rootPath, displayDay);
+            var mainCheck = TaskCheck(card, task, rootPath, displayDay);
             DockPanel.SetDock(mainCheck, Dock.Left);
             row.Children.Add(mainCheck);
             AddTaskMenu(row, task, rootPath);
@@ -664,29 +680,17 @@ namespace Xiaohei
             TaskDetails(edit, title);
             AutomationProperties.SetName(edit, "编辑任务：" + task.Title);
             row.Children.Add(new Border { Style = TaskSurface, Child = edit });
-            EnableTaskDrag(edit, row, task, rootPath, displayDay);
+            EnableTaskDrag(card, edit, row, task, rootPath, displayDay);
             rows.Add(row);
             if (!task.IsLongTerm && task.Day != DayKey(displayDay))
                 rows.Add(Label("已顺延至 " + DateTime.ParseExact(task.Day, "yyyy-MM-dd",
                     CultureInfo.InvariantCulture).ToString("M月d日", Zh), MetaSize, Muted));
-            AddStepRows(rows, task, task.Steps, rootPath, displayDay);
-
-            bool editingNested = stepParent == task && stepPath.Length > 0;
-            var group = editingNested ? stepCard : null;
-            if (group == null)
-            {
-                group = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(11),
-                    Margin = new Thickness(0, 2, 0, 3), Background = Paper, Padding = new Thickness(4, 3, 4, 3),
-                    Child = new StackPanel() };
-                if (editingNested) stepCard = group;
-            }
-            group.BorderBrush = store.IsAlert(task) ? Alert : Line;
-            ReplaceRows((StackPanel)group.Child, rows);
-            AutomationProperties.SetName(group, "任务详情：" + task.Title);
-            AutomationProperties.SetHelpText(group, String.Join(Environment.NewLine, new[] { task.Title }
+            AddStepRows(card, rows, task, task.Steps, rootPath, displayDay);
+            card.BorderBrush = store.IsAlert(task) ? Alert : Line;
+            ReplaceRows((StackPanel)card.Child, rows);
+            AutomationProperties.SetName(card, "任务详情：" + task.Title);
+            AutomationProperties.SetHelpText(card, String.Join(Environment.NewLine, new[] { task.Title }
                 .Concat(task.AllSteps().Select(step => (step.Done ? "☑ " : "☐ ") + step.Title))));
-            nextSections.Add(group);
-            if (stepParent == task && !editingNested) nextSections.Add(stepRow);
         }
 
         private static double StepIndent(int depth)
@@ -695,14 +699,14 @@ namespace Xiaohei
             return 16 * Math.Min(3, depth) + 8 * Math.Max(0, Math.Min(depth, 7) - 3);
         }
 
-        private void AddStepRows(List<UIElement> rows, TaskItem task, List<PlanStep> steps,
+        private void AddStepRows(TaskCard card, List<UIElement> rows, TaskItem task, List<PlanStep> steps,
             PlanStep[] ancestors, DateTime displayDay)
         {
-            foreach (var step in steps.OrderBy(item => item.Done))
+            foreach (var step in steps.OrderBy(item => item.IsFullyChecked))
             {
                 var path = ancestors.Concat(new[] { step }).ToArray();
                 var line = new DockPanel();
-                var check = TaskCheck(task, path, displayDay);
+                var check = TaskCheck(card, task, path, displayDay);
                 DockPanel.SetDock(check, Dock.Left);
                 line.Children.Add(check);
                 AddTaskMenu(line, task, path);
@@ -710,9 +714,9 @@ namespace Xiaohei
                 var textArea = new Border { Background = Brushes.Transparent, Child = text };
                 TaskDetails(textArea, text);
                 line.Children.Add(textArea);
-                EnableTaskDrag(textArea, line, task, path, displayDay);
+                EnableTaskDrag(card, textArea, line, task, path, displayDay);
                 rows.Add(new Border { Style = TaskSurface, Child = line, Margin = new Thickness(StepIndent(path.Length), 0, 0, 0) });
-                AddStepRows(rows, task, step.Children, path, displayDay);
+                AddStepRows(card, rows, task, step.Children, path, displayDay);
                 if (stepParent == task && stepPath.LastOrDefault() == step) rows.Add(stepRow);
             }
         }
@@ -911,7 +915,7 @@ namespace Xiaohei
             return label;
         }
 
-        private CheckBox TaskCheck(TaskItem task, PlanStep[] path, DateTime displayDay)
+        private CheckBox TaskCheck(TaskCard card, TaskItem task, PlanStep[] path, DateTime displayDay)
         {
             var step = path.LastOrDefault();
             double glyphSize = TaskCheckSizes[Math.Min(path.Length, TaskCheckSizes.Length - 1)];
@@ -922,6 +926,7 @@ namespace Xiaohei
             check.Click += delegate
             {
                 bool wasDone = task.Done;
+                bool wasFullyChecked = task.IsFullyChecked;
                 var subtree = step == null ? task.AllSteps() : step.SelfAndDescendants();
                 var before = new Dictionary<PlanStep, bool>();
                 bool mark = check.IsChecked == true;
@@ -934,21 +939,22 @@ namespace Xiaohei
                 {
                     var parent = path[i];
                     before.Add(parent, parent.Done);
-                    parent.Done = parent.Children.All(child => child.Done);
+                    parent.Done = parent.Children.All(child => child.IsFullyChecked);
                 }
-                task.Done = step == null ? mark : task.Steps.All(item => item.Done);
+                task.Done = step == null ? mark : task.Steps.All(item => item.IsFullyChecked);
                 if (!Persist(this, delegate
                 {
                     task.Done = wasDone;
                     foreach (var entry in before) entry.Key.Done = entry.Value;
                     check.IsChecked = step == null ? task.Done : step.Done;
                 })) return;
-                Render(false);
+                if (task.IsFullyChecked != wasFullyChecked) Render(false);
+                else FillTaskCard(card, task, displayDay);
                 var completed = TaskCompleted;
-                if (task.Done && !wasDone && completed != null)
+                if (task.IsFullyChecked && !wasFullyChecked && completed != null)
                 {
                     var now = store.Now;
-                    completed(!task.IsLongTerm && store.Tasks.All(item => item.Done || !store.IsOnDay(item, displayDay, now)));
+                    completed(!task.IsLongTerm && store.Tasks.All(item => item.IsFullyChecked || !store.IsOnDay(item, displayDay, now)));
                 }
             };
             return check;

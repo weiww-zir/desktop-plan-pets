@@ -43,6 +43,49 @@ namespace Xiaohei
                 .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         }
 
+        private static void CheckMixedCard(string directory, DateTime day)
+        {
+            var store = new Store(directory, () => day);
+            Add(store, "done", day, false).Done = true;
+            var mixed = Add(store, "mixed", day, false);
+            mixed.Done = true;
+            var branch = new PlanStep { Title = "branch", Done = true };
+            branch.Children.Add(new PlanStep { Title = "pending leaf" });
+            mixed.Steps.Add(new PlanStep { Title = "finished sibling", Done = true });
+            mixed.Steps.Add(branch);
+            mixed.Steps.Add(new PlanStep { Title = "pending sibling" });
+            Add(store, "pending", day, false);
+            store.Save();
+            store = new Store(directory, () => day);
+            mixed = store.Tasks.Single(t => t.Title == "mixed");
+            branch = mixed.Steps[1];
+            if (!mixed.Done || !branch.Done || mixed.IsFullyChecked || branch.IsFullyChecked)
+                throw new Exception("Loading a partially checked tree must preserve each checkbox.");
+
+            var planner = new Planner(store);
+            Order(planner, "mixed", "pending", "done");
+            var steps = Tree(planner).OfType<CheckBox>().Select(AutomationProperties.GetName)
+                .Where(name => name.StartsWith("完成子任务：")).Select(name => name.Substring(6));
+            if (!steps.SequenceEqual(new[] { "branch", "pending leaf", "pending sibling", "finished sibling" }))
+                throw new Exception("A checked branch with an unfinished descendant moved below its pending sibling.");
+            if (!Tree(planner).OfType<TextBlock>().Any(t => t.Text == "已完成 1 / 3"))
+                throw new Exception("The daily count includes a partial card.");
+            var root = new PlanStep[0];
+            if (!TaskHierarchy.CanReorder(store, mixed, root, day, store.Tasks[2], root, day) ||
+                TaskHierarchy.CanReorder(store, mixed, root, day, store.Tasks[0], root, day) ||
+                !TaskHierarchy.CanReorder(store, mixed, new[] { branch }, day, mixed, new[] { mixed.Steps[2] }, day) ||
+                TaskHierarchy.CanReorder(store, mixed, new[] { branch }, day, mixed, new[] { mixed.Steps[0] }, day))
+                throw new Exception("Drag groups disagree with the completion order.");
+            Click(planner, "每周汇总");
+            Order(planner, "mixed", "pending", "done");
+            if (!Tree(planner).OfType<TextBlock>().Any(t => t.Text == "已完成 1 / 3 项"))
+                throw new Exception("The weekly count includes a partial card.");
+            mixed.Steps[2].Done = true;
+            if (mixed.IsFullyChecked) throw new Exception("An unchecked grandchild must keep the whole card pending.");
+            branch.Children[0].Done = true;
+            if (!mixed.IsFullyChecked) throw new Exception("The last checked grandchild must complete this card.");
+        }
+
         [STAThread]
         private static void Main(string[] args)
         {
@@ -71,12 +114,12 @@ namespace Xiaohei
             var check = Tree(planner).OfType<CheckBox>().Single(b => AutomationProperties.GetName(b) == "完成任务：r1");
             check.IsChecked = true;
             check.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            Order(planner, "r2", "r3", "n1", "r1", "n2", "n3");
+            Order(planner, "r2", "r3", "n1", "n2", "n3", "r1");
             if (Tree(planner).OfType<TextBox>().Single() != editor || editor.Text != "unfinished")
                 throw new Exception("Reordering replaced the active inline draft");
             Click(planner, "取消子任务");
             Click(planner, "日历计划");
-            Order(planner, "r2", "n1", "r1", "n2");
+            Order(planner, "r2", "n1", "n2", "r1");
             now = new DateTime(2026, 11, 29, 18, 0, 0);
             var sunday = new Store(Path.Combine(args[0], Guid.NewGuid().ToString("N")), () => now);
             var ordinary = Add(sunday, "done", now, false); ordinary.Done = true;
@@ -85,7 +128,8 @@ namespace Xiaohei
             Order(weekEnd, "carry", "done");
             Click(weekEnd, "每周汇总"); Order(weekEnd, "carry", "done");
             Click(weekEnd, "下一周"); Order(weekEnd, "carry");
-            Console.WriteLine("Passed stable day/week priority, date headings, completion reorder, live inline draft and Sunday/Monday carry dedup.");
+            CheckMixedCard(Path.Combine(args[0], Guid.NewGuid().ToString("N")), now.Date.AddHours(9));
+            Console.WriteLine("Passed day/week ordering, mixed checkboxes, drag groups, counts, inline draft and Sunday/Monday carry dedup.");
         }
     }
 }

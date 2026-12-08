@@ -27,13 +27,16 @@ namespace Xiaohei
             internal double HeaderMiddle;
         }
 
-        private readonly List<TaskDragRow> taskDragRows = new List<TaskDragRow>();
+        private sealed class TaskCard : Border
+        {
+            internal readonly List<TaskDragRow> DragRows = new List<TaskDragRow>();
+        }
 
-        private void EnableTaskDrag(FrameworkElement title, FrameworkElement dropRow, TaskItem task,
+        private void EnableTaskDrag(TaskCard card, FrameworkElement title, FrameworkElement dropRow, TaskItem task,
             PlanStep[] path, DateTime displayDay)
         {
             var row = new TaskDragRow { Header = dropRow, Task = task, Path = path, Day = displayDay };
-            taskDragRows.Add(row);
+            card.DragRows.Add(row);
             Point? pressed = null;
             title.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
             {
@@ -63,6 +66,7 @@ namespace Xiaohei
         private List<TaskDropSlot> TaskDropSlots(TaskDragRow source)
         {
             var slots = new List<TaskDropSlot>();
+            var taskDragRows = sections.Children.OfType<TaskCard>().SelectMany(card => card.DragRows).ToList();
             for (int i = 0; i < taskDragRows.Count; i++)
             {
                 var row = taskDragRows[i];

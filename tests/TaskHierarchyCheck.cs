@@ -111,6 +111,9 @@ namespace Xiaohei
                 "Dropped an unfinished step amongst completed steps");
             sibling.Done = true;
             sibling.Children.Add(new PlanStep { Title = "详情" });
+            Check(!TaskHierarchy.Reorder(store, last, new[] { sibling }, now, last, new[] { branch }, now, true, noSave),
+                "A checked parent with an unchecked child entered the fully checked group");
+            sibling.Children[0].Done = true;
             Check(!TaskHierarchy.Reorder(store, last, new[] { sibling, sibling.Children[0] }, now,
                 last, new[] { branch, branch.Children[0] }, now, true, noSave), "Dropped between different parents");
             Check(TaskHierarchy.Reorder(store, last, new[] { sibling }, now, last, new[] { branch }, now, true, save) &&

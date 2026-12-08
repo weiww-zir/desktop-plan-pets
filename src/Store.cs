@@ -15,6 +15,7 @@ namespace Xiaohei
         public string Title { get; set; }
         public bool Done { get; set; }
         public List<PlanStep> Children { get; private set; }
+        internal bool IsFullyChecked { get { return Done && Children.All(child => child.IsFullyChecked); } }
 
         internal IEnumerable<PlanStep> SelfAndDescendants()
         {
@@ -57,6 +58,7 @@ namespace Xiaohei
             set { SetPlan(value); }
         }
         public bool Done { get; set; }
+        internal bool IsFullyChecked { get { return Done && Steps.All(step => step.IsFullyChecked); } }
 
         internal IEnumerable<PlanStep> AllSteps()
         {
