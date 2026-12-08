@@ -244,6 +244,7 @@ namespace Xiaohei
             AddTab("日历计划", false);
             AddTab("每周汇总", true);
             nextSections.Clear();
+            taskDragRows.Clear();
             if (weekly) DrawWeek(); else DrawDay();
             // An open step's parent can leave this date at midnight. Keep the input with its
             // original task; keeping the element in the tree also preserves any IME composition.
@@ -511,9 +512,10 @@ namespace Xiaohei
         private void DrawDay()
         {
             var now = store.Now;
-            DrawTaskList(store.Tasks.Where(t => t.IsLongTerm).ToList(), true);
+            DrawTaskList(store.Tasks.Where(t => t.IsLongTerm).OrderBy(t => t.Done).ToList(), true);
             AddSectionDivider();
-            DrawTaskList(store.Tasks.Where(t => store.IsOnDay(t, selected, now)).OrderByDescending(store.IsAlert).ToList(), false);
+            DrawTaskList(store.Tasks.Where(t => store.IsOnDay(t, selected, now))
+                .OrderBy(t => t.Done).ThenByDescending(store.OrderWithAlerts).ToList(), false);
         }
 
         private void AddSectionDivider()
@@ -597,7 +599,8 @@ namespace Xiaohei
             var now = store.Now;
             var tasks = store.Tasks.Select(t => new { Task = t, Day = store.WeekDisplayDay(t, start, now) })
                 .Where(entry => entry.Day.HasValue)
-                .OrderByDescending(entry => store.IsAlert(entry.Task)).ThenBy(entry => entry.Day.Value).ToList();
+                .OrderBy(entry => entry.Task.Done).ThenByDescending(entry => store.OrderWithAlerts(entry.Task))
+                .ThenBy(entry => entry.Day.Value).ToList();
             int done = tasks.Count(entry => entry.Task.Done);
             var count = Label("已完成 " + done + " / " + tasks.Count + " 项", BodySize, Leaf);
             nextSections.Add(count);
@@ -661,6 +664,7 @@ namespace Xiaohei
             TaskDetails(edit, title);
             AutomationProperties.SetName(edit, "编辑任务：" + task.Title);
             row.Children.Add(new Border { Style = TaskSurface, Child = edit });
+            EnableTaskDrag(edit, row, task, rootPath, displayDay);
             rows.Add(row);
             if (!task.IsLongTerm && task.Day != DayKey(displayDay))
                 rows.Add(Label("已顺延至 " + DateTime.ParseExact(task.Day, "yyyy-MM-dd",
@@ -694,7 +698,7 @@ namespace Xiaohei
         private void AddStepRows(List<UIElement> rows, TaskItem task, List<PlanStep> steps,
             PlanStep[] ancestors, DateTime displayDay)
         {
-            foreach (var step in steps)
+            foreach (var step in steps.OrderBy(item => item.Done))
             {
                 var path = ancestors.Concat(new[] { step }).ToArray();
                 var line = new DockPanel();
@@ -706,6 +710,7 @@ namespace Xiaohei
                 var textArea = new Border { Background = Brushes.Transparent, Child = text };
                 TaskDetails(textArea, text);
                 line.Children.Add(textArea);
+                EnableTaskDrag(textArea, line, task, path, displayDay);
                 rows.Add(new Border { Style = TaskSurface, Child = line, Margin = new Thickness(StepIndent(path.Length), 0, 0, 0) });
                 AddStepRows(rows, task, step.Children, path, displayDay);
                 if (stepParent == task && stepPath.LastOrDefault() == step) rows.Add(stepRow);

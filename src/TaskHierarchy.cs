@@ -83,6 +83,77 @@ namespace Xiaohei
             return true;
         }
 
+        private static bool InDisplayedList(Store store, TaskItem item, TaskItem source, DateTime day, bool weekly, DateTime now)
+        {
+            if (item.IsLongTerm != source.IsLongTerm) return false;
+            if (item.IsLongTerm) return !weekly;
+            return weekly ? store.WeekDisplayDay(item, day, now) == day.Date : store.IsOnDay(item, day, now);
+        }
+
+        internal static bool CanReorder(Store store, TaskItem source, PlanStep[] sourcePath, DateTime sourceDay,
+            TaskItem target, PlanStep[] targetPath, DateTime targetDay, bool weekly = false)
+        {
+            if (sourceDay.Date != targetDay.Date || sourcePath.Length != targetPath.Length ||
+                !IsCurrentPath(store, source, sourcePath) || !IsCurrentPath(store, target, targetPath)) return false;
+            var now = store.Now;
+            if (!InDisplayedList(store, source, source, sourceDay, weekly, now)) return false;
+            if (sourcePath.Length == 0)
+                return source != target && source.Done == target.Done && InDisplayedList(store, target, source, sourceDay, weekly, now);
+            if (source != target || sourcePath.Last() == targetPath.Last() || sourcePath.Last().Done != targetPath.Last().Done)
+                return false;
+            return sourcePath.Length == 1 || sourcePath[sourcePath.Length - 2] == targetPath[targetPath.Length - 2];
+        }
+
+        internal static bool Reorder(Store store, TaskItem source, PlanStep[] sourcePath, DateTime sourceDay,
+            TaskItem target, PlanStep[] targetPath, DateTime targetDay, bool after, Func<Action, bool> persist, bool weekly = false)
+        {
+            if (!CanReorder(store, source, sourcePath, sourceDay, target, targetPath, targetDay, weekly)) return false;
+            if (sourcePath.Length > 0)
+            {
+                var siblings = sourcePath.Length == 1 ? source.Steps : sourcePath[sourcePath.Length - 2].Children;
+                var step = sourcePath.Last();
+                return ReorderSiblings(siblings, step, targetPath.Last(), after, item => item.Done == step.Done, persist);
+            }
+            var now = store.Now;
+            bool targetGroup = store.OrderWithAlerts(target);
+            bool changeGroup = store.OrderWithAlerts(source) != targetGroup;
+            bool? previousGroup = source.ManualAlertOrder;
+            return ReorderSiblings(store.Tasks, source, target, after,
+                item => InDisplayedList(store, item, source, sourceDay, weekly, now) && item.Done == source.Done &&
+                    (item == source || store.OrderWithAlerts(item) == targetGroup),
+                rollbackOrder => {
+                    if (changeGroup) source.ManualAlertOrder = targetGroup == store.IsAlert(source) ? (bool?)null : targetGroup;
+                    return persist(delegate
+                    {
+                        rollbackOrder();
+                        source.ManualAlertOrder = previousGroup;
+                    });
+                }, changeGroup);
+        }
+
+        private static bool ReorderSiblings<T>(List<T> items, T source, T target, bool after,
+            Predicate<T> included, Func<Action, bool> persist, bool saveIfUnmoved = false)
+        {
+            // Only rearrange slots belonging to this list and destination sort group.
+            var slots = Enumerable.Range(0, items.Count).Where(i => included(items[i])).ToArray();
+            var order = slots.Select(i => items[i]).ToList();
+            int from = order.IndexOf(source);
+            int to = order.IndexOf(target);
+            if (from < 0 || to < 0) return false;
+            if (after) to++;
+            if (to > from) to--;
+            if (from == to) return saveIfUnmoved && persist(delegate {});
+
+            var original = order.ToArray();
+            order.RemoveAt(from);
+            order.Insert(to, source);
+            for (int i = 0; i < slots.Length; i++) items[slots[i]] = order[i];
+            return persist(delegate
+            {
+                for (int i = 0; i < slots.Length; i++) items[slots[i]] = original[i];
+            });
+        }
+
         private static bool CanMoveTo(TaskItem source, PlanStep[] path, TaskParentChoice target)
         {
             if (source != target.Task) return true;

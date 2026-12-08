@@ -36,6 +36,7 @@ namespace Xiaohei
 
         public string Id { get; set; }
         public bool IsLongTerm { get; set; }
+        internal bool? ManualAlertOrder { get; set; }
         internal TaskSchedule Schedule;
         internal bool PreviouslyDone;
         public string Day
@@ -162,6 +163,8 @@ namespace Xiaohei
 
         internal bool IsAlert(TaskItem item) { return !item.IsLongTerm && !item.Done && item.Schedule.Alert; }
 
+        internal bool OrderWithAlerts(TaskItem item) { return !item.IsLongTerm && (item.ManualAlertOrder ?? IsAlert(item)); }
+
         internal bool IsOnDay(TaskItem item, DateTime day, DateTime now)
         {
             if (item.IsLongTerm) return false;
@@ -223,6 +226,7 @@ namespace Xiaohei
                     var item = new TaskItem {
                         Id = (string)element.Attribute("id"), IsLongTerm = longTerm,
                         Day = longTerm ? null : (string)element.Attribute("day"),
+                        ManualAlertOrder = (bool?)element.Attribute("manualAlertOrder"),
                         Title = (string)element.Element("Title")
                     };
                     bool done;
@@ -434,6 +438,7 @@ namespace Xiaohei
                     new XAttribute("longTermListCollapsed", LongTermListCollapsed), new XAttribute("dayListCollapsed", DayListCollapsed)),
                 new XElement("Tasks", Tasks.Select((item, i) => new XElement(item.IsLongTerm ? "LongTermTask" : "Task",
                     new XAttribute("id", item.Id), new XAttribute("done", item.Done),
+                    !item.IsLongTerm && item.ManualAlertOrder.HasValue ? new XAttribute("manualAlertOrder", item.ManualAlertOrder.Value) : null,
                     item.IsLongTerm ? null : new[] {
                         new XAttribute("day", states[i].Day), new XAttribute("reviewedFriday", states[i].ReviewedFriday),
                         new XAttribute("alert", states[i].Alert),
